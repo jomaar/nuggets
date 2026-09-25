@@ -27,6 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       markTemplateId: true,
       domainId:    true,
       createdAt:   true,
+      analyzedAt:  true,
       domain: true,
       concepts: {
         // _count.nuggets = how many other nuggets share this concept; the

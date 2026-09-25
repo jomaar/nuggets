@@ -46,6 +46,7 @@ model Nugget {
   speechSegments  String? // JSON { hash, segments: [{text, lang}] } — cached "Vorlesen" language-tagging (see lib/speech.ts); null = never generated
   aiInputTokens   Int      @default(0)
   aiOutputTokens  Int      @default(0)
+  analyzedAt      DateTime? // last successful concept extraction; null = never analysed (deferred "Sammelmodus" nugget)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -164,6 +165,7 @@ model NuggetConcept {
   conceptId String
   relevance Float   @default(1.0)
   note      String? // what THIS nugget specifically says about the concept (the reading lives on the edge, not the node)
+  source    String  @default("ai") // "ai" | "manual" — a manual re-analysis replaces only "ai" edges; hand-made links survive
 
   nugget  Nugget  @relation(fields: [nuggetId], references: [id], onDelete: Cascade)
   concept Concept @relation(fields: [conceptId], references: [id], onDelete: Cascade)

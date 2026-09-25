@@ -45,6 +45,8 @@ export default function AddPage() {
   const [tags, setTags]               = useState('')
   const [reviseContent, setReviseContent] = useState(true)
   const [aiHint, setAiHint]           = useState('')
+  // Sammelmodus: off = save without AI analysis; it's triggered later from the single view
+  const [analyzeNow, setAnalyzeNow]   = useState(true)
   const [title, setTitle]             = useState('')
   // Result of a Bible conversion; non-null also suppresses re-detection.
   const [bibleConverted, setBibleConverted] = useState<BibleConversion | null>(null)
@@ -297,8 +299,9 @@ export default function AddPage() {
           sourceLabel: sourceLabel || null,
           aiChatUrl:   aiChatUrl   || null,
           tags: tags ? tags.split(',').map(t => t.trim()).filter(Boolean) : [],
-          reviseContent,
-          aiHint: aiHint.trim() || null,
+          analyze: analyzeNow,
+          reviseContent: analyzeNow && reviseContent,
+          aiHint: analyzeNow ? (aiHint.trim() || null) : null,
         }),
       })
       // Stay on the freshly created nugget's read view so the user can see how
@@ -654,8 +657,36 @@ export default function AddPage() {
               <DomainChips domains={domains} selectedId={domainId} onSelect={handleDomainSelect} variant="full" />
             </div>
 
-            {/* Per-note AI instruction (Phase 5c) */}
+            {/* Sammelmodus switch — off saves without concept extraction; the
+                analysis is started later from the single view's info panel. */}
             <div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs tracking-widest uppercase" style={{ color: 'var(--muted)' }}>
+                  KI-Analyse jetzt ausführen
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAnalyzeNow(v => !v)}
+                  className="text-xs px-3 py-1 rounded-lg transition-all"
+                  style={{
+                    background: analyzeNow ? 'var(--accent)' : 'transparent',
+                    color:      analyzeNow ? 'white'         : 'var(--muted)',
+                    border: `1px solid ${analyzeNow ? 'var(--accent)' : 'var(--border)'}`,
+                  }}
+                >
+                  {analyzeNow ? 'An' : 'Aus'}
+                </button>
+              </div>
+              {!analyzeNow && (
+                <p className="text-xs mt-1.5" style={{ color: 'var(--muted)' }}>
+                  Sammelmodus: Das Nugget wird ohne Konzepte, KI-Titel und Überarbeitung gespeichert.
+                  Die Analyse startest du später in der Einzelansicht (Info → Konzepte).
+                </p>
+              )}
+            </div>
+
+            {/* Per-note AI instruction (Phase 5c) — only meaningful when analysing now */}
+            {analyzeNow && <div>
               <label className="text-xs tracking-widest uppercase mb-2 block" style={{ color: 'var(--muted)' }}>
                 Hinweis an die KI <span style={{ textTransform: 'none', letterSpacing: 0, opacity: 0.6 }}>(optional)</span>
               </label>
@@ -671,7 +702,7 @@ export default function AddPage() {
                   ? 'Steuert, wie die ✨ KI-Überarbeitung formatiert / filtert. Wird nicht gespeichert.'
                   : '⚠️ Wirkt nur mit ✨ KI-Überarbeitung — die ist gerade aus.'}
               </p>
-            </div>
+            </div>}
 
             {saveError && (
               <p className="text-xs" style={{ color: 'var(--accent)' }}>

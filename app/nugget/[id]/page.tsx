@@ -36,7 +36,7 @@ import {
 } from '@/lib/nuggetFontSize'
 import HoldToDeleteButton from '@/components/HoldToDeleteButton'
 import ToggleSwitch from '@/components/ToggleSwitch'
-import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Waypoints, Printer, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, Plus, BookOpen, Save, Type, Hash, MessageSquare, RotateCcw } from 'lucide-react'
+import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Waypoints, Printer, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, Plus, BookOpen, Save, Type, Hash, MessageSquare, RotateCcw, Sparkles } from 'lucide-react'
 
 /**
  * A scheme the legend can adopt: either a curated template or another nugget's
@@ -138,6 +138,7 @@ interface Nugget {
   domain: Domain | null
   concepts: NuggetConceptEntry[]
   createdAt: string
+  analyzedAt: string | null // null = saved in Sammelmodus, concept analysis not run yet
 }
 
 /** One proximity result from /api/nuggets/:id/related (derived via shared concepts). */
@@ -547,6 +548,9 @@ export default function NuggetDetailPage() {
   const [pickedConcept, setPickedConcept]       = useState<Concept | null>(null)
   const [conceptNote, setConceptNote]           = useState('')
   const [savingConcept, setSavingConcept]       = useState(false)
+  // On-demand concept analysis (Sammelmodus nuggets + re-analysis after edits).
+  const [analyzing, setAnalyzing]               = useState(false)
+  const [analyzeError, setAnalyzeError]         = useState('')
   // Which mark row's deep link was just copied, and in which flavour — the row
   // carries one button per flavour, so the index alone would check-mark both.
   const [copiedMark, setCopiedMark] = useState<{ index: number; kind: LinkKind } | null>(null)
@@ -968,6 +972,29 @@ export default function NuggetDetailPage() {
       }
     } finally {
       setSavingConcept(false)
+    }
+  }
+
+  /**
+   * Run the concept analysis now (owner-only, costs tokens). A re-analysis
+   * replaces only the AI edges — hand-made links survive — so it is confirmed
+   * first; a never-analysed nugget starts straight away.
+   */
+  const analyzeNugget = async () => {
+    if (!nugget || analyzing) return
+    if (nugget.analyzedAt && !confirm('KI-Analyse erneut ausführen? Die KI-Konzepte werden neu bestimmt, manuelle Verknüpfungen bleiben.')) return
+    setAnalyzing(true)
+    setAnalyzeError('')
+    try {
+      const res = await fetch(`/api/nuggets/${id}/analyze`, { method: 'POST' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) setAnalyzeError(body.error ?? `Analyse fehlgeschlagen (HTTP ${res.status}).`)
+      else if (body.warning) setAnalyzeError(body.warning)
+      await load()
+    } catch {
+      setAnalyzeError('Analyse fehlgeschlagen (Netzwerk).')
+    } finally {
+      setAnalyzing(false)
     }
   }
 
@@ -2091,6 +2118,20 @@ export default function NuggetDetailPage() {
                     Konzepte
                   </h2>
                   <div className="flex items-center gap-1.5">
+                    {/* On-demand analysis: first run for a Sammelmodus nugget,
+                        re-run after the text has grown. */}
+                    {isOwner && (
+                      <button
+                        onClick={analyzeNugget}
+                        disabled={analyzing}
+                        aria-label={nugget.analyzedAt ? 'KI-Analyse erneut ausführen' : 'KI-Analyse ausführen'}
+                        className="text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5"
+                        style={{ color: 'var(--accent)', border: '1px solid var(--accent)', opacity: analyzing ? 0.5 : 1 }}
+                      >
+                        <Sparkles size={13} />
+                        <span>{analyzing ? 'Analysiere …' : nugget.analyzedAt ? 'Neu analysieren' : 'Analysieren'}</span>
+                      </button>
+                    )}
                     {/* Manual override: link an existing concept the AI extraction
                         missed, without waiting for a re-extraction. */}
                     {isOwner && (
@@ -2114,9 +2155,14 @@ export default function NuggetDetailPage() {
                     </Link>
                   </div>
                 </div>
+                {analyzeError && (
+                  <p className="text-xs mb-2" style={{ color: 'var(--accent)' }}>
+                    {analyzeError}
+                  </p>
+                )}
                 {concepts.length === 0 ? (
                   <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                    Noch keine Konzepte verknüpft.
+                    {nugget.analyzedAt ? 'Noch keine Konzepte verknüpft.' : 'Noch nicht analysiert.'}
                   </p>
                 ) : (
                   <div className="flex flex-col gap-2.5">

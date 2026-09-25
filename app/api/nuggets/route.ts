@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
 // POST /api/nuggets
 export async function POST(req: NextRequest) {
   const body = await req.json()
-  const { content, contentMarkdown, contentHtml: contentHtmlInput, title, sourceUrl, sourceLabel, aiChatUrl, tags, domainId, reviseContent, aiHint } = body
+  const { content, contentMarkdown, contentHtml: contentHtmlInput, title, sourceUrl, sourceLabel, aiChatUrl, tags, domainId, reviseContent, aiHint, analyze } = body
 
   // Canonical content is HTML. Accept HTML (Tiptap) or Markdown/plain (legacy/quick-add);
   // normalizeToHtml passes HTML through and renders Markdown.
@@ -86,11 +86,16 @@ export async function POST(req: NextRequest) {
     include: { domain: true },
   })
 
-  const extraction = await extractAndLinkConcepts(nugget.id, nugget.contentMarkdown || nugget.contentPlain, {
-    domainId: nugget.domainId,
-    reviseContent: reviseContent !== false,
-    aiHint: typeof aiHint === 'string' ? aiHint : undefined,
-  })
+  // Sammelmodus: `analyze: false` saves the nugget WITHOUT concept extraction —
+  // the owner collects text over time and triggers the analysis later from the
+  // single view (POST /api/nuggets/:id/analyze). analyzedAt stays null until then.
+  const extraction = analyze === false
+    ? ({ ok: true } as const)
+    : await extractAndLinkConcepts(nugget.id, nugget.contentMarkdown || nugget.contentPlain, {
+        domainId: nugget.domainId,
+        reviseContent: reviseContent !== false,
+        aiHint: typeof aiHint === 'string' ? aiHint : undefined,
+      })
 
   // Fire-and-forget: builds the Spinnennetz "Naheliegendes" index for this
   // nugget (LLM segmentation + mark/comment units + local embeddings) in the
@@ -107,7 +112,7 @@ export async function POST(req: NextRequest) {
     {
       ...nugget,
       aiWarning: extraction.ok ? null : extraction.error,
-      conceptWarning: extraction.ok ? (extraction.warning ?? null) : null,
+      conceptWarning: extraction.ok && 'warning' in extraction ? (extraction.warning ?? null) : null,
     },
     { status: 201 }
   )

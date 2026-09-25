@@ -359,9 +359,19 @@ export async function extractAndLinkConcepts(
     if (flaggedLabels.length > 0)
       console.warn(`[concepts] nugget ${nuggetId}: anti-pattern label(s) detected despite prompt rules: ${flaggedLabels.join(', ')}`)
 
+    // Hand-made links (source "manual") are the owner's decision — the AI may
+    // re-find the same concept, but must never overwrite that edge's note.
+    const manualConceptIds = new Set(
+      (await prisma.nuggetConcept.findMany({
+        where: { nuggetId, source: 'manual' },
+        select: { conceptId: true },
+      })).map(link => link.conceptId)
+    )
+
     // Link existing concepts
     for (const { id, relevance, note } of existingToLink) {
       if (!existing.find(c => c.id === id)) continue
+      if (manualConceptIds.has(id)) continue
       await prisma.nuggetConcept.upsert({
         where: { nuggetId_conceptId: { nuggetId, conceptId: id } },
         update: { relevance, note: note ?? null },
@@ -383,6 +393,8 @@ export async function extractAndLinkConcepts(
         data: { nuggetId, conceptId: concept.id, relevance: nc.relevance, note: nc.note ?? null },
       })
     }
+
+    await prisma.nugget.update({ where: { id: nuggetId }, data: { analyzedAt: new Date() } })
 
     console.log(`[concepts] nugget ${nuggetId}: title="${result.title}", tags=${JSON.stringify(result.tags)}, ${existingToLink.length}/${result.existingConcepts?.length ?? 0} matched, ${newToCreate.length}/${result.newConcepts?.length ?? 0} new (budget ${maxTotal} total / ${maxNew} new)`)
     return {

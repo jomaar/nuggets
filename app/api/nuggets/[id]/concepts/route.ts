@@ -31,8 +31,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const link = await prisma.nuggetConcept.upsert({
     where: { nuggetId_conceptId: { nuggetId, conceptId } },
-    update: { relevance: rel, note: note.trim().slice(0, NOTE_MAX) },
-    create: { nuggetId, conceptId, relevance: rel, note: note.trim().slice(0, NOTE_MAX) },
+    // source "manual" protects the edge from being replaced by a later AI re-analysis
+    update: { relevance: rel, note: note.trim().slice(0, NOTE_MAX), source: 'manual' },
+    create: { nuggetId, conceptId, relevance: rel, note: note.trim().slice(0, NOTE_MAX), source: 'manual' },
   })
   return NextResponse.json(link, { status: 201 })
 }
