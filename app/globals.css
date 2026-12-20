@@ -60,6 +60,108 @@
   --insight-bridge-wash:   #dcf0f0;
   --insight-theme:         #8e5bc9;  /* Thema — overarching */
   --insight-theme-wash:    #ece2f6;
+
+  --warn:         #b45309;  /* non-fatal warnings */
+  --swatch-border: rgba(0, 0, 0, 0.18);
+
+  /* Lightness of the generated concept-community colours (lib/communityColor.ts);
+     the hue is computed, only the lightness depends on the theme. */
+  --community-ink-l:  40%;
+  --community-wash-l: 94%;
+}
+
+/* ── Reading themes (lib/readingTheme.ts) ──────────────────────────────────
+   Same variables, different values; `data-theme` sits on <html>. Wrapped in
+   `@media screen` ON PURPOSE: printing / PDF export then always falls back to
+   the light :root palette. A new colour variable needs a value here too. */
+@media screen {
+  :root[data-theme="sepia"] {
+    color-scheme: light;
+
+    --ink:          #4A3728;
+    --parchment:    #F4ECD8;
+    --bg:           #F4ECD8;
+    --warm:         #EADFC6;
+    --accent-light: #4C5ABF;
+    --accent-tint:  #E6E0DC;
+    --muted:        #746249;
+    --surface:      #FBF5E6;
+    --border:       #DDD0B4;
+    --warn:         #9A4A06;
+
+    /* Yellow/orange are stronger than in light: they must lift off the beige. */
+    --hl-yellow:  #ffe27a;
+    --hl-orange:  #f9c583;
+
+    --community-wash-l: 88%;
+    --community-ink-l:  34%;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --ink:          #CFC8BD;
+    --parchment:    #1A1816;
+    --bg:           #1A1816;
+    --warm:         #2E2A27;
+    /* Mid-tone on purpose: serves as text on dark AND as fill under white. */
+    --accent:       #6E7FD8;
+    --accent-light: #93A1EC;
+    --accent-strong:#B3BDF5;
+    --accent-tint:  #2B2D42;
+    --muted:        #9A9288;
+    --surface:      #242120;
+    --border:       #3A3531;
+    --warn:         #E0A050;
+    --swatch-border: rgba(255, 255, 255, 0.28);
+
+    /* Marked text inherits the light ink, so the washes have to be deep. */
+    --hl-yellow:  #5c4a12;
+    --hl-blue:    #24486a;
+    --hl-green:   #33502a;
+    --hl-pink:    #6a2e44;
+    --hl-orange:  #6f3f10;
+    --hl-purple:  #4c3768;
+
+    --ul-yellow:  #e0b81e;
+    --ul-blue:    #5aa0e6;
+    --ul-green:   #5cb870;
+    --ul-pink:    #e0608f;
+    --ul-orange:  #ee9a3a;
+    --ul-purple:  #ab82dd;
+
+    --act-bookmark: #dd8a2c;
+    --act-search:   #4f95dc;
+    --act-marks:    #c99a26;
+    --act-comments: #2aa8a8;
+    --act-view:     #a37bd6;
+    --act-delete:   #e0685a;
+
+    --insight-tension:       #e08d4e;
+    --insight-tension-wash:  #3d2a1c;
+    --insight-question:      #5aa0e6;
+    --insight-question-wash: #1d2f42;
+    --insight-bridge:        #35b0b0;
+    --insight-bridge-wash:   #173535;
+    --insight-theme:         #ab82dd;
+    --insight-theme-wash:    #332743;
+
+    --community-wash-l: 17%;
+    --community-ink-l:  70%;
+  }
+
+  /* Bold body text needs more contrast than the mid-tone accent offers. */
+  [data-theme="dark"] .nugget-content strong { color: var(--accent-light); }
+  [data-theme="dark"] .nugget-content mark strong,
+  [data-theme="dark"] .nugget-content strong mark { color: var(--accent-strong); }
+
+  /* Diagrams are rendered once with mermaid's light theme; a light card keeps
+     them readable without re-rendering on every theme switch. */
+  [data-theme="dark"] .mermaid-diagram svg,
+  [data-theme="dark"] .mermaid-lightbox-stage svg {
+    background: #ECE7DE;
+    border-radius: 8px;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -450,7 +552,7 @@ h1, h2, h3, .serif {
   width: 1.65rem;
   height: 1.65rem;
   padding: 0;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--swatch-border);
   border-radius: 50%;
   cursor: pointer;
   transition: transform 0.1s ease;
@@ -465,7 +567,7 @@ h1, h2, h3, .serif {
   height: 1.65rem;
   padding: 0;
   background: var(--surface, #fff);
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--swatch-border);
   border-radius: 8px;
   cursor: pointer;
   transition: transform 0.1s ease;

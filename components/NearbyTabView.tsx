@@ -106,7 +106,7 @@ export default function NearbyTabView() {
             Suche läuft…
           </p>
         ) : nearby.error ? (
-          <p className="text-sm text-center py-10" style={{ color: '#b45309' }}>
+          <p className="text-sm text-center py-10" style={{ color: 'var(--warn)' }}>
             {nearby.error}
           </p>
         ) : nearby.results.length === 0 ? (

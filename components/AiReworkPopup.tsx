@@ -125,7 +125,7 @@ export default function AiReworkPopup({ selectedText, onClose, onReplace }: AiRe
           />
 
           {error && (
-            <p className="text-sm" style={{ color: '#c0392b' }}>{error}</p>
+            <p className="text-sm" style={{ color: 'var(--act-delete)' }}>{error}</p>
           )}
 
           {/* The reworked result, once it arrives. */}

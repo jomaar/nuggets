@@ -186,7 +186,7 @@ export default function AnnotationSheet({
             </span>
           </button>
           {!resolved && (
-            <p className="text-xs flex-shrink-0" style={{ color: '#b45309' }}>
+            <p className="text-xs flex-shrink-0" style={{ color: 'var(--warn)' }}>
               Textstelle nicht mehr auffindbar — der Text wurde vermutlich geändert.
             </p>
           )}

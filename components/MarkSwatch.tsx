@@ -28,14 +28,14 @@ export default function MarkSwatch({
               height: size,
               borderRadius: '50%',
               background: markColorVar('hl', color),
-              border: '1px solid rgba(0,0,0,0.18)',
+              border: '1px solid var(--swatch-border)',
             }
           : {
               width: size,
               height: size,
               borderRadius: 6,
               background: 'var(--surface)',
-              border: '1px solid rgba(0,0,0,0.18)',
+              border: '1px solid var(--swatch-border)',
               boxShadow: `inset 0 -${Math.round(size * 0.25)}px 0 ${markColorVar('ul', color)}`,
             }
       }

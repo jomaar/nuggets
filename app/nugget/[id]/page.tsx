@@ -9,6 +9,7 @@ import PeekTabView from '@/components/PeekTabView'
 import { useTabs } from '@/components/TabsContext'
 import AnnotationSheet, { type NuggetAnnotation } from '@/components/AnnotationSheet'
 import ScrollJumpButton from '@/components/ScrollJumpButton'
+import ReadingThemePicker from '@/components/ReadingThemePicker'
 import SpeechPlayer from '@/components/SpeechPlayer'
 import { useSpeech } from '@/components/useSpeech'
 import { useSelectionRange } from '@/components/useSelectionRange'
@@ -81,12 +82,12 @@ function SchemeSourceCard({ source, onPick }: { source: ImportSource; onPick: ()
                   ? {
                       width: 12, height: 12, borderRadius: '50%',
                       background: markColorVar('hl', color),
-                      border: '1px solid rgba(0,0,0,0.18)',
+                      border: '1px solid var(--swatch-border)',
                     }
                   : {
                       width: 12, height: 12, borderRadius: 4,
                       background: 'var(--surface)',
-                      border: '1px solid rgba(0,0,0,0.18)',
+                      border: '1px solid var(--swatch-border)',
                       boxShadow: `inset 0 -3px 0 ${markColorVar('ul', color)}`,
                     }}
               />
@@ -1997,6 +1998,8 @@ export default function NuggetDetailPage() {
               </div>
             </div>
 
+            <ReadingThemePicker />
+
             {/* Actions: these DO something to the nugget rather than change
                 how it looks. "Vorlesen" needs room to grow — it has more
                 states (bereitet vor / spielt / pausiert) than a toggle and
@@ -2447,12 +2450,12 @@ export default function NuggetDetailPage() {
                           ? {
                               width: 20, height: 20, borderRadius: '50%',
                               background: markColorVar('hl', r.name),
-                              border: '1px solid rgba(0,0,0,0.18)',
+                              border: '1px solid var(--swatch-border)',
                             }
                           : {
                               width: 20, height: 20, borderRadius: 6,
                               background: 'var(--surface)',
-                              border: '1px solid rgba(0,0,0,0.18)',
+                              border: '1px solid var(--swatch-border)',
                               boxShadow: `inset 0 -5px 0 ${markColorVar('ul', r.name)}`,
                             }}
                       />

@@ -261,7 +261,7 @@ export default function NuggetCard({
                 onClick={() => handleReview('hard')}
                 disabled={loading}
                 className="flex-1 py-2 rounded-xl text-sm font-medium transition-all active:scale-95"
-                style={{ background: '#f0e8d8', color: 'var(--accent)' }}
+                style={{ background: 'var(--warm)', color: 'var(--accent)' }}
               >
                 Schwer
               </button>

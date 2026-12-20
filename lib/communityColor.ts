@@ -8,8 +8,8 @@
  * around the hue wheel with near-maximal separation and needs no hand-maintained
  * palette (the user chose deterministic generation over CSS-var palettes).
  *
- * Saturation and lightness are fixed for the app's light-only surfaces: a saturated
- * ink that stays readable as text and border, plus a pale wash for the chip fill.
+ * Saturation is fixed; lightness comes from the theme (`--community-*-l` in
+ * globals.css): an ink that stays readable as text and border, plus a chip wash.
  * Detection order is stable (Louvain is deterministic, communities come largest
  * first), so the same community keeps the same colour across loads.
  */
@@ -33,7 +33,7 @@ export function communityColor(index: number): CommunityColor {
   const hue = (((index * GOLDEN_ANGLE) % 360) + 360) % 360
   const h = hue.toFixed(1)
   return {
-    ink:  `hsl(${h}, 58%, 40%)`,
-    wash: `hsl(${h}, 64%, 94%)`,
+    ink:  `hsl(${h}, 58%, var(--community-ink-l))`,
+    wash: `hsl(${h}, 64%, var(--community-wash-l))`,
   }
 }

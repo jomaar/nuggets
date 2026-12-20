@@ -59,7 +59,7 @@ function LoginForm() {
             }}
           />
           {error && (
-            <p className="text-sm" style={{ color: '#c0392b' }}>{error}</p>
+            <p className="text-sm" style={{ color: 'var(--act-delete)' }}>{error}</p>
           )}
           <button
             type="submit"

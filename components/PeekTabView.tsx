@@ -178,7 +178,7 @@ export default function PeekTabView({ slot }: { slot: PeekSlotIndex }) {
         <p className="text-sm pt-3" style={{ color: 'var(--muted)' }}>Lädt…</p>
       )}
       {peek.error && (
-        <p className="text-sm pt-3" style={{ color: '#b45309' }}>{peek.error}</p>
+        <p className="text-sm pt-3" style={{ color: 'var(--warn)' }}>{peek.error}</p>
       )}
 
       {/* A Peek-Tab has no comment-viewing UI at all (deliberately — see the

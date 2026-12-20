@@ -5,6 +5,7 @@ import TabBar from '@/components/TabBar'
 import { OwnerProvider } from '@/components/OwnerContext'
 import { TabsProvider } from '@/components/TabsContext'
 import { isOwner } from '@/lib/auth'
+import { readingThemeBootScript } from '@/lib/readingTheme'
 import './globals.css'
 
 const dmSans = DM_Sans({
@@ -28,8 +29,8 @@ export const metadata: Metadata = {
   },
 }
 
+// No themeColor here: the reading-theme boot script owns that meta tag.
 export const viewport: Viewport = {
-  themeColor: '#FFFFFF',
   width: 'device-width',
   initialScale: 1,
   // Lock pinch-zoom: accidental zoom gestures kept breaking the layout.
@@ -46,7 +47,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // so individual pages no longer each fetch /api/auth/me on mount.
   const owner = await isOwner()
   return (
-    <html lang="de" className={dmSans.variable}>
+    // suppressHydrationWarning: the boot scripts below set attributes on <html>.
+    <html lang="de" className={dmSans.variable} suppressHydrationWarning>
       <head>
         <link rel="apple-touch-icon" href="/icon-192.png" />
         {/* CSS Custom Highlight API rules for in-nugget search. Kept inline
@@ -79,6 +81,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             __html: `try{var s=parseInt(localStorage.getItem('nugget-font-size'),10);if(s>=13&&s<=24)document.documentElement.style.setProperty('--nugget-font-size',s+'px')}catch(e){}`,
           }}
         />
+        {/* Apply the saved reading theme before first paint, so a dark reader
+            never gets a white flash. */}
+        <script dangerouslySetInnerHTML={{ __html: readingThemeBootScript() }} />
         {/* Flag an iPad running us as a standalone (windowed) web app, so the
             sticky bars can keep their top-left controls out from under the
             iPadOS window-control pill (.win-controls-inset in globals.css).
