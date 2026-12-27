@@ -22,7 +22,7 @@
  */
 import { createHash } from 'crypto'
 import { prisma } from '@/lib/prisma'
-import { anthropic, CLAUDE_MODEL, describeAiError } from '@/lib/anthropic'
+import { anthropic, CLAUDE_FAST_MODEL, describeAiError } from '@/lib/anthropic'
 import { buildAnchor } from '@/lib/textAnchor'
 import { extractMarks } from '@/lib/marks'
 import { embedTexts, packVector, EMBED_MODEL, EMBED_DIM } from '@/lib/embeddings'
@@ -95,7 +95,7 @@ export async function segmentNuggetProse(nuggetId: string, contentPlain: string)
 
   try {
     const response = await anthropic.messages.create({
-      model: CLAUDE_MODEL,
+      model: CLAUDE_FAST_MODEL,
       // 2048 (the original value) silently zeroed out every large nugget in
       // the corpus: a full Bible book or a long exegesis note can ask for up
       // to 20 verbatim quotes, but the model doesn't strictly honor "bis zu" —

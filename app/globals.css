@@ -76,6 +76,10 @@
   --table-stripe:         rgba(28, 28, 30, 0.025);
   --glossary-underline:   #8C6D3F;
   --glossary-active-bg:   rgba(168, 128, 60, 0.15);
+  --bible-ref-underline:  rgba(63, 77, 162, 0.55);
+  --bible-ref-active-bg:  rgba(63, 77, 162, 0.14);
+  --concept-link-underline: rgba(142, 91, 201, 0.52);
+  --concept-link-active-bg: rgba(142, 91, 201, 0.13);
   --toc-active-bg:        var(--accent-tint);
 }
 
@@ -111,6 +115,10 @@
     --table-stripe:         rgba(74, 55, 40, 0.04);
     --glossary-underline:   #8A6530;
     --glossary-active-bg:   rgba(155, 110, 42, 0.16);
+    --bible-ref-underline:  rgba(76, 90, 191, 0.58);
+    --bible-ref-active-bg:  rgba(76, 90, 191, 0.14);
+    --concept-link-underline: rgba(126, 78, 178, 0.52);
+    --concept-link-active-bg: rgba(126, 78, 178, 0.14);
     --toc-active-bg:        #E6D9BE;
   }
 
@@ -172,6 +180,10 @@
     --table-stripe:         rgba(255, 255, 255, 0.03);
     --glossary-underline:   #C8A86B;
     --glossary-active-bg:   rgba(200, 168, 107, 0.20);
+    --bible-ref-underline:  rgba(147, 161, 236, 0.65);
+    --bible-ref-active-bg:  rgba(147, 161, 236, 0.22);
+    --concept-link-underline: rgba(171, 130, 221, 0.62);
+    --concept-link-active-bg: rgba(171, 130, 221, 0.20);
     --toc-active-bg:        var(--accent-tint);
   }
 
@@ -1086,6 +1098,48 @@ h1, h2, h3, .serif {
   .dossier-toc-strip-mobile-only {
     display: none;
   }
+}
+
+/* ── Global Cmd+K Hybrid Quick Search Dialog (Phase B) ────────────────────
+   Native modal <dialog> following Modern Web Guidance: overscroll containment
+   on dialog + ::backdrop, display scoped to [open] so closed stays hidden. */
+.quick-search-dialog {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+}
+.quick-search-dialog[open] {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(10vh, 4.5rem) 0.75rem 1rem;
+}
+.quick-search-dialog:modal {
+  overscroll-behavior: contain;
+}
+.quick-search-dialog::backdrop {
+  background: rgba(20, 18, 16, 0.48);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.quick-search-panel {
+  width: 100%;
+  max-width: 38rem;
+  max-height: min(76dvh, 620px);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 @media print {

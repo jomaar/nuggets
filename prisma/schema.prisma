@@ -308,3 +308,34 @@ model Review {
 
   @@map("reviews")
 }
+
+/**
+ * "Fäden-Inbox" (ChatBrain Phase C / Stufe 4): staging queue between the
+ * browser/iPhone and the local MacBook Max "Fäden-Weber" worker.
+ *
+ * Two lifecycle directions share one clean model:
+ *   - Incoming raw material (`status = "queued"`): raw chat transcripts
+ *     (`kind = "raw_transcript"`), voice monologues (`kind = "voice_memo"`),
+ *     or weave requests waiting for the local Mac worker to pull & distill.
+ *   - Worker proposals (`status = "ready"` → `"applied"` | `"dismissed"`):
+ *     distilled dossier drafts (`kind = "dossier_draft"`), suggested concept
+ *     edges (`kind = "concept_link"`), or cross-corpus bridges/tensions
+ *     (`kind = "bridge"` | `"tension"` | `"synthesis"`), each adoptable with
+ *     one click via `POST /api/inbox/[id]/apply`.
+ */
+model InboxItem {
+  id             String   @id @default(cuid())
+  kind           String // "raw_transcript" | "voice_memo" | "dossier_draft" | "concept_link" | "bridge" | "tension" | "synthesis"
+  status         String   @default("ready") // "queued" | "processing" | "ready" | "applied" | "dismissed"
+  title          String   @default("")
+  body           String // raw transcript or proposed Markdown/note body
+  payload        String   @default("{}") // JSON metadata (tags, dossierMeta, domainSlug, targetNuggetId, conceptId, sourceNuggetIds, appliedUrl, …)
+  sourceNuggetId String?
+  model          String? // which LLM model produced this proposal (e.g. "LM Studio · qwen/qwen3.8-27b")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status])
+  @@index([kind])
+  @@map("inbox_items")
+}

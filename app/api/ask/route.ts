@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
     const reply = await generateLlmReply({
       system: systemWithContext,
       messages,
-      maxTokens: 1600,
+      maxTokens: 4096,
       temperature: 0.35,
     })
 

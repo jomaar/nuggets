@@ -2,8 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
-import { ChevronRight, Wrench } from 'lucide-react'
+import { ChevronRight, Wrench, Sparkles } from 'lucide-react'
 import DomainIcon from '@/components/DomainIcon'
+import type { LlmStatusReport } from '@/lib/llm'
 
 interface DomainPrompt {
   id: string
@@ -25,12 +26,17 @@ export default function AdminPage() {
   const [savedAt, setSavedAt]               = useState<number | null>(null)
   const [aiHealth, setAiHealth]             = useState<AiHealth | null>(null)
   const [checkingAi, setCheckingAi]         = useState(false)
+  const [llmStatus, setLlmStatus]           = useState<LlmStatusReport | null>(null)
 
   const checkAiHealth = useCallback(async () => {
     setCheckingAi(true)
     try {
-      const res = await fetch('/api/ai/health')
-      setAiHealth(await res.json())
+      const [aiRes, llmRes] = await Promise.all([
+        fetch('/api/ai/health'),
+        fetch('/api/llm/status'),
+      ])
+      setAiHealth(await aiRes.json())
+      if (llmRes.ok) setLlmStatus(await llmRes.json())
     } catch {
       setAiHealth({ ok: false, error: 'Netzwerkfehler beim Prüfen.' })
     } finally {
@@ -99,6 +105,19 @@ export default function AdminPage() {
       </header>
 
       <div className="flex flex-col gap-6">
+        {/* ChatBrain hub link */}
+        <Link
+          href="/brain"
+          className="p-4 rounded-2xl flex items-center justify-between gap-3"
+          style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+        >
+          <span className="flex items-center gap-2.5 text-sm" style={{ color: 'var(--ink)' }}>
+            <Sparkles size={16} style={{ color: 'var(--accent)' }} />
+            ChatBrain <span style={{ color: 'var(--muted)' }}>(Frag dein Brain & Fäden-Inbox)</span>
+          </span>
+          <ChevronRight size={16} style={{ color: 'var(--muted)' }} />
+        </Link>
+
         {/* Werkzeuge — owner-only utilities that aren't prompt settings; this
             link is their only entry point (no nav tab, see app/tools). */}
         <Link
@@ -155,6 +174,47 @@ export default function AdminPage() {
             Jetzt prüfen
           </button>
         </div>
+
+        {/* Multi-provider ChatBrain LLM status (LM Studio + Cloud fallback + Mac Worker) */}
+        {llmStatus && (
+          <div
+            className="p-4 rounded-2xl flex flex-col gap-2"
+            style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs tracking-widest uppercase" style={{ color: 'var(--muted)' }}>
+                ChatBrain LLM-Backends ({llmStatus.preference})
+              </span>
+              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                Worker-Token: {llmStatus.workerTokenConfigured ? 'aktiv' : 'nicht gesetzt'}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-lg" style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
+                LM Studio:{' '}
+                <strong style={{ color: llmStatus.local.reachable ? 'var(--accent)' : 'var(--muted)' }}>
+                  {llmStatus.local.reachable
+                    ? `aktiv (${llmStatus.local.activeModel})`
+                    : llmStatus.local.configured
+                      ? 'offline (Fallback aktiv)'
+                      : 'nicht konfiguriert'}
+                </strong>
+              </span>
+              <span className="px-2.5 py-1 rounded-lg" style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
+                Claude:{' '}
+                <strong style={{ color: llmStatus.anthropic.configured ? 'var(--accent)' : 'var(--muted)' }}>
+                  {llmStatus.anthropic.configured ? llmStatus.anthropic.model : 'aus'}
+                </strong>
+              </span>
+              <span className="px-2.5 py-1 rounded-lg" style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
+                Gemini:{' '}
+                <strong style={{ color: llmStatus.gemini.configured ? 'var(--accent)' : 'var(--muted)' }}>
+                  {llmStatus.gemini.configured ? llmStatus.gemini.model : 'aus'}
+                </strong>
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Global addition */}
         <div>

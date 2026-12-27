@@ -33,10 +33,24 @@ export interface GlossaryEntry {
   context: string
   source: 'table' | 'concept'
   conceptId?: string
+  sourceNuggetId?: string
+  sourceNuggetTitle?: string
   /** Normalized Greek/Hebrew tokens used for matching prose occurrences. */
   greekTokens: string[]
   /** Normalized Latin transliteration tokens used for matching prose occurrences. */
   latinTokens: string[]
+}
+
+export interface GlobalGlossaryInput {
+  id: string
+  term: string
+  transliteration: string
+  meaning: string
+  context: string
+  source: 'table' | 'concept'
+  conceptId?: string
+  sourceNuggetId?: string
+  sourceNuggetTitle?: string
 }
 
 export interface GlossaryMatch {
@@ -289,6 +303,71 @@ export function extractGlossaryFromElement(
   }
 
   return { entries, glossaryTables }
+}
+
+/**
+ * Merge corpus-wide global glossary entries (from other dossiers' glossary
+ * tables + all el/he ConceptLabels across the DB) into this nugget's local
+ * glossary list without duplicating terms already defined locally.
+ */
+export function mergeGlobalGlossaryEntries(
+  localEntries: GlossaryEntry[],
+  globalRecords: GlobalGlossaryInput[],
+): GlossaryEntry[] {
+  if (globalRecords.length === 0) return localEntries
+
+  const seenKeys = new Set<string>(
+    localEntries.map(e => normalizeGreek(e.term) || normalizeHebrew(e.term) || normalizeLatin(e.term)),
+  )
+  const merged = [...localEntries]
+
+  for (const rec of globalRecords) {
+    const key = normalizeGreek(rec.term) || normalizeHebrew(rec.term) || normalizeLatin(rec.term)
+    if (!key || seenKeys.has(key)) continue
+    seenKeys.add(key)
+
+    const greekTokens: string[] = []
+    const latinTokens: string[] = []
+
+    for (const variant of splitTermVariants(rec.term)) {
+      if (GREEK_CHAR_RE.test(variant)) {
+        for (const stem of expandGreekStems(normalizeGreek(variant))) {
+          if (stem.length >= 3) greekTokens.push(stem)
+        }
+      } else if (HEBREW_CHAR_RE.test(variant)) {
+        const h = normalizeHebrew(variant)
+        if (h.length >= 2) greekTokens.push(h)
+      } else {
+        const lat = normalizeLatin(variant)
+        if (lat.length >= 4) latinTokens.push(lat)
+      }
+    }
+
+    if (rec.transliteration && rec.source === 'table') {
+      for (const variant of splitTermVariants(rec.transliteration)) {
+        const lat = normalizeLatin(variant)
+        if (lat.length >= 4) latinTokens.push(lat)
+      }
+    }
+
+    if (greekTokens.length === 0 && latinTokens.length === 0) continue
+
+    merged.push({
+      id: rec.id,
+      term: rec.term,
+      transliteration: rec.transliteration,
+      meaning: rec.meaning,
+      context: rec.context,
+      source: rec.source,
+      conceptId: rec.conceptId,
+      sourceNuggetId: rec.sourceNuggetId,
+      sourceNuggetTitle: rec.sourceNuggetTitle,
+      greekTokens: [...new Set(greekTokens)],
+      latinTokens: [...new Set(latinTokens)],
+    })
+  }
+
+  return merged
 }
 
 /**

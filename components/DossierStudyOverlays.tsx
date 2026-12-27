@@ -2,8 +2,12 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
-import { Sparkles, Filter, Rows3, Table2, X, BookOpen } from 'lucide-react'
+import { Sparkles, Filter, Rows3, Table2, X, BookOpen, Columns2, ArrowUpRight, Search, Waypoints, Tags, Loader2 } from 'lucide-react'
+import { encodeAnchorToken, type AnchorToken } from '@/lib/bookmarkLink'
 import type { GlossaryEntry } from '@/lib/glossary'
+import type { BibleRefSpan } from '@/lib/bibleRefs'
+import type { OverlayConceptItem } from '@/lib/globalOverlays'
+import { openQuickSearch } from './QuickSearchModal'
 
 interface PositionedHeading {
   index: number
@@ -17,9 +21,38 @@ interface PositionedTable {
   totalRows: number
 }
 
+export interface PopoverRect {
+  left: number
+  top: number
+  bottom: number
+  width: number
+}
+
 export interface ActiveGlossaryPopover {
   entry: GlossaryEntry
-  rect: { left: number; top: number; bottom: number; width: number }
+  rect: PopoverRect
+}
+
+export interface ActiveBiblePopover {
+  ref: BibleRefSpan
+  rect: PopoverRect
+}
+
+export interface ActiveConceptPopover {
+  concept: OverlayConceptItem
+  rect: PopoverRect
+}
+
+interface BibleLookupResult {
+  found: boolean
+  ref?: string
+  bookName?: string
+  verseMarker?: string
+  nuggetId?: string
+  nuggetTitle?: string
+  sourceLabel?: string | null
+  text?: string
+  anchor?: AnchorToken
 }
 
 interface DossierStudyOverlaysProps {
@@ -36,6 +69,30 @@ interface DossierStudyOverlaysProps {
   onCloseGlossary: () => void
   onPopoverPointerEnter: () => void
   onPopoverPointerLeave: () => void
+  activeBibleRef: ActiveBiblePopover | null
+  onCloseBibleRef: () => void
+  activeConcept: ActiveConceptPopover | null
+  onCloseConcept: () => void
+  /** Open a target nugget (+ optional W3C anchor) directly in a Peek-Tab. */
+  onOpenPeek: (nuggetId: string, title: string, anchor?: AnchorToken | null) => void
+}
+
+function computePopoverStyle(rect: PopoverRect, maxWidth = 336): React.CSSProperties {
+  if (typeof window === 'undefined') return {}
+  const w = Math.min(maxWidth, window.innerWidth - 24)
+  const centerX = rect.left + rect.width / 2
+  const left = Math.max(12, Math.min(window.innerWidth - w - 12, centerX - w / 2))
+  const spaceBelow = window.innerHeight - rect.bottom
+  const placeAbove = spaceBelow < 210 && rect.top > 210
+  return {
+    position: 'fixed',
+    left,
+    width: w,
+    ...(placeAbove
+      ? { bottom: window.innerHeight - rect.top + 8 }
+      : { top: rect.bottom + 8 }),
+    zIndex: 55,
+  }
 }
 
 /**
@@ -47,6 +104,8 @@ interface DossierStudyOverlaysProps {
  *   1. Subtle per-H2/H3 "Nachfragen" AI button (owner-only), aligned with each heading.
  *   2. Compact per-table Filter + Karten/Tabelle toggle bar aligned with each table.
  *   3. Floating Glossary Popover for hovered/tapped Greek/Hebrew terms.
+ *   4. Floating Bible Reference Popover (Phase B) with live verse lookup + Peek-Tab jump.
+ *   5. Floating Concept Preview Popover (Phase B) with edge reading + related nuggets.
  */
 export default function DossierStudyOverlays({
   containerRef,
@@ -59,6 +118,11 @@ export default function DossierStudyOverlays({
   onCloseGlossary,
   onPopoverPointerEnter,
   onPopoverPointerLeave,
+  activeBibleRef,
+  onCloseBibleRef,
+  activeConcept,
+  onCloseConcept,
+  onOpenPeek,
 }: DossierStudyOverlaysProps) {
   const [headings, setHeadings] = useState<PositionedHeading[]>([])
   const [tables, setTables] = useState<PositionedTable[]>([])
@@ -66,7 +130,14 @@ export default function DossierStudyOverlays({
   const [tableQueries, setTableQueries] = useState<Record<number, string>>({})
   const [tableMatchCounts, setTableMatchCounts] = useState<Record<number, number>>({})
   const [cardModeTables, setCardModeTables] = useState<Record<number, boolean>>({})
-  const popoverRef = useRef<HTMLDivElement>(null)
+
+  // Cached on-demand lookup for tapped Bible references (`/api/bible-lookup`)
+  const bibleCacheRef = useRef<Map<string, BibleLookupResult>>(new Map())
+  const [bibleLookup, setBibleLookup] = useState<{ key: string; loading: boolean; data: BibleLookupResult | null }>({
+    key: '',
+    loading: false,
+    data: null,
+  })
 
   const measure = useCallback(() => {
     const container = containerRef.current
@@ -132,6 +203,33 @@ export default function DossierStudyOverlays({
     }
   }, [measure, layoutTick, contentRef])
 
+  // Fetch exact Bible verse preview when a Bible reference popover opens
+  useEffect(() => {
+    if (!activeBibleRef) return
+    const key = activeBibleRef.ref.raw
+    const cached = bibleCacheRef.current.get(key)
+    if (cached) {
+      setBibleLookup({ key, loading: false, data: cached })
+      return
+    }
+    const controller = new AbortController()
+    setBibleLookup({ key, loading: true, data: null })
+    fetch(`/api/bible-lookup?ref=${encodeURIComponent(key)}`, { signal: controller.signal })
+      .then(r => (r.ok ? r.json() : { found: false }))
+      .then((data: BibleLookupResult) => {
+        bibleCacheRef.current.set(key, data)
+        if (!controller.signal.aborted) {
+          setBibleLookup({ key, loading: false, data })
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setBibleLookup({ key, loading: false, data: { found: false } })
+        }
+      })
+    return () => controller.abort()
+  }, [activeBibleRef])
+
   // Apply live row filtering & card-mode CSS classes to tables without touching contentHtml
   const applyTableFilter = useCallback(
     (tableIndex: number, query: string) => {
@@ -171,34 +269,19 @@ export default function DossierStudyOverlays({
     requestAnimationFrame(measure)
   }
 
-  // Close glossary popover on Escape
+  // Close any open overlay popover on Escape
   useEffect(() => {
-    if (!activeGlossary) return
+    if (!activeGlossary && !activeBibleRef && !activeConcept) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseGlossary()
+      if (e.key === 'Escape') {
+        onCloseGlossary()
+        onCloseBibleRef()
+        onCloseConcept()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeGlossary, onCloseGlossary])
-
-  // Compute viewport-safe position for the Glossary Popover
-  const popoverStyle = (() => {
-    if (!activeGlossary || typeof window === 'undefined') return undefined
-    const POPOVER_W = Math.min(320, window.innerWidth - 24)
-    const centerX = activeGlossary.rect.left + activeGlossary.rect.width / 2
-    const left = Math.max(12, Math.min(window.innerWidth - POPOVER_W - 12, centerX - POPOVER_W / 2))
-    const spaceBelow = window.innerHeight - activeGlossary.rect.bottom
-    const placeAbove = spaceBelow < 180 && activeGlossary.rect.top > 180
-    return {
-      position: 'fixed' as const,
-      left,
-      width: POPOVER_W,
-      ...(placeAbove
-        ? { bottom: window.innerHeight - activeGlossary.rect.top + 8 }
-        : { top: activeGlossary.rect.bottom + 8 }),
-      zIndex: 55,
-    }
-  })()
+  }, [activeGlossary, activeBibleRef, activeConcept, onCloseGlossary, onCloseBibleRef, onCloseConcept])
 
   return (
     <>
@@ -324,12 +407,11 @@ export default function DossierStudyOverlays({
       )}
 
       {/* Non-destructive Greek/Hebrew Glossary Popover (hover + tap, WCAG 1.4.13 hoverable) */}
-      {activeGlossary && popoverStyle && (
+      {activeGlossary && (
         <div
-          ref={popoverRef}
           role="tooltip"
           className="glossary-popover no-print p-3.5"
-          style={popoverStyle}
+          style={computePopoverStyle(activeGlossary.rect, 320)}
           onPointerEnter={onPopoverPointerEnter}
           onPointerLeave={onPopoverPointerLeave}
           onClick={e => e.stopPropagation()}
@@ -360,12 +442,14 @@ export default function DossierStudyOverlays({
             {activeGlossary.entry.meaning}
           </p>
 
-          {(activeGlossary.entry.context || activeGlossary.entry.conceptId) && (
+          {(activeGlossary.entry.context || activeGlossary.entry.conceptId || activeGlossary.entry.sourceNuggetTitle) && (
             <div
               className="mt-2 pt-2 flex items-center justify-between gap-2 text-[11px]"
               style={{ borderTop: '1px solid var(--border)', color: 'var(--muted)' }}
             >
-              <span className="truncate">{activeGlossary.entry.context}</span>
+              <span className="truncate">
+                {activeGlossary.entry.context || activeGlossary.entry.sourceNuggetTitle}
+              </span>
               {activeGlossary.entry.conceptId && (
                 <Link
                   href={`/concepts/${activeGlossary.entry.conceptId}`}
@@ -378,6 +462,219 @@ export default function DossierStudyOverlays({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Non-destructive Bible Reference Popover (Phase B) */}
+      {activeBibleRef && (
+        <div
+          role="dialog"
+          aria-label={`Bibelstelle ${activeBibleRef.ref.display}`}
+          className="glossary-popover no-print p-3.5"
+          style={computePopoverStyle(activeBibleRef.rect, 344)}
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
+                <BookOpen size={13} />
+                <span>{activeBibleRef.ref.display}</span>
+                {bibleLookup.data?.found && bibleLookup.data.sourceLabel && (
+                  <span className="text-[10px] font-normal px-1.5 py-0.5 rounded-full" style={{ background: 'var(--warm)', color: 'var(--muted)' }}>
+                    {bibleLookup.data.sourceLabel}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseBibleRef}
+              aria-label="Bibelstellen-Vorschau schließen"
+              className="p-1 rounded-md flex-shrink-0"
+              style={{ color: 'var(--muted)' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          {bibleLookup.loading ? (
+            <div className="flex items-center gap-2 text-xs py-3" style={{ color: 'var(--muted)' }}>
+              <Loader2 size={13} className="animate-spin" />
+              Suche Vers in deinen Bibel-Nuggets…
+            </div>
+          ) : bibleLookup.data?.found && bibleLookup.data.nuggetId ? (
+            <>
+              <p className="text-xs mt-2 leading-relaxed" style={{ color: 'var(--ink)' }}>
+                {bibleLookup.data.text}
+              </p>
+              <div className="mt-3 pt-2 flex items-center gap-2 flex-wrap" style={{ borderTop: '1px solid var(--border)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseBibleRef()
+                    onOpenPeek(
+                      bibleLookup.data!.nuggetId!,
+                      bibleLookup.data!.nuggetTitle || activeBibleRef.ref.bookName,
+                      bibleLookup.data!.anchor ?? null,
+                    )
+                  }}
+                  className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg font-medium"
+                  style={{ background: 'var(--accent)', color: '#fff' }}
+                >
+                  <Columns2 size={12} />
+                  Im Peek-Tab
+                </button>
+                <Link
+                  href={
+                    bibleLookup.data.anchor
+                      ? `/nugget/${bibleLookup.data.nuggetId}?bm=${encodeAnchorToken(bibleLookup.data.anchor)}`
+                      : `/nugget/${bibleLookup.data.nuggetId}`
+                  }
+                  onClick={onCloseBibleRef}
+                  className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg"
+                  style={{ color: 'var(--accent)', border: '1px solid var(--border)' }}
+                >
+                  <ArrowUpRight size={12} />
+                  Zum Vers
+                </Link>
+              </div>
+            </>
+          ) : (
+            <div className="mt-2 flex flex-col gap-2">
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                Kein importiertes Bibel-Nugget für <strong>{activeBibleRef.ref.bookName}</strong> ({activeBibleRef.ref.chapter},{activeBibleRef.ref.verse}) gefunden.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  const q = activeBibleRef.ref.raw
+                  onCloseBibleRef()
+                  openQuickSearch(q)
+                }}
+                className="self-start inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg"
+                style={{ color: 'var(--accent)', border: '1px solid var(--accent)' }}
+              >
+                <Search size={12} />
+                Im Brain nach „{activeBibleRef.ref.raw}“ suchen
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Non-destructive First-Mention Concept Preview Popover (Phase B) */}
+      {activeConcept && (
+        <div
+          role="dialog"
+          aria-label={`Konzept ${activeConcept.concept.primaryLabel}`}
+          className="glossary-popover no-print p-3.5"
+          style={computePopoverStyle(activeConcept.rect, 352)}
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                <Tags size={13} style={{ color: 'var(--accent)' }} className="flex-shrink-0" />
+                <span className="truncate">{activeConcept.concept.primaryLabel}</span>
+              </div>
+              {activeConcept.concept.ancientLabel && (
+                <div className="text-xs italic mt-0.5" style={{ color: 'var(--quote-label)' }}>
+                  {activeConcept.concept.ancientLabel}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onCloseConcept}
+              aria-label="Konzept-Vorschau schließen"
+              className="p-1 rounded-md flex-shrink-0"
+              style={{ color: 'var(--muted)' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          {activeConcept.concept.description && (
+            <p className="text-xs mt-1.5 leading-relaxed line-clamp-3" style={{ color: 'var(--muted)' }}>
+              {activeConcept.concept.description}
+            </p>
+          )}
+
+          {activeConcept.concept.currentNuggetNote && (
+            <div className="mt-2 px-2.5 py-1.5 rounded-lg text-xs leading-snug" style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
+              <span className="text-[10px] uppercase tracking-wider block mb-0.5" style={{ color: 'var(--muted)' }}>
+                In diesem Nugget
+              </span>
+              {activeConcept.concept.currentNuggetNote}
+            </div>
+          )}
+
+          {activeConcept.concept.relatedNuggets.length > 0 && (
+            <div className="mt-2.5 flex flex-col gap-1.5">
+              <span className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                Verwandte Nuggets ({activeConcept.concept.nuggetCount})
+              </span>
+              {activeConcept.concept.relatedNuggets.map(rn => (
+                <div
+                  key={rn.id}
+                  className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-lg"
+                  style={{ background: 'var(--bg)' }}
+                >
+                  <Link
+                    href={`/nugget/${rn.id}`}
+                    onClick={onCloseConcept}
+                    className="flex-1 min-w-0"
+                  >
+                    <span className="text-xs font-medium block truncate" style={{ color: 'var(--ink)' }}>
+                      {rn.title}
+                    </span>
+                    {rn.note && (
+                      <span className="text-[11px] line-clamp-2 block mt-0.5" style={{ color: 'var(--muted)' }}>
+                        {rn.note}
+                      </span>
+                    )}
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCloseConcept()
+                      onOpenPeek(rn.id, rn.title, null)
+                    }}
+                    title="Im Peek-Tab öffnen"
+                    aria-label={`„${rn.title}“ im Peek-Tab öffnen`}
+                    className="p-1 rounded-md flex-shrink-0"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <Columns2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div
+            className="mt-2.5 pt-2 flex items-center justify-between gap-2 text-xs"
+            style={{ borderTop: '1px solid var(--border)' }}
+          >
+            <Link
+              href={`/concepts/${activeConcept.concept.id}`}
+              onClick={onCloseConcept}
+              className="inline-flex items-center gap-1 font-medium"
+              style={{ color: 'var(--accent)' }}
+            >
+              <ArrowUpRight size={13} />
+              Konzeptseite
+            </Link>
+            <Link
+              href={`/graph?type=concept&id=${activeConcept.concept.id}`}
+              onClick={onCloseConcept}
+              className="inline-flex items-center gap-1"
+              style={{ color: 'var(--muted)' }}
+            >
+              <Waypoints size={13} />
+              Im Netz
+            </Link>
+          </div>
         </div>
       )}
     </>

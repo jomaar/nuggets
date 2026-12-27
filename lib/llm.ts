@@ -1,4 +1,4 @@
-import { anthropic, CLAUDE_MODEL, describeAiError } from '@/lib/anthropic'
+import { anthropic, CLAUDE_STUDY_MODEL, describeAiError } from '@/lib/anthropic'
 
 /**
  * Provider-independent chat completion layer for ChatBrain × Nuggets.
@@ -9,8 +9,9 @@ import { anthropic, CLAUDE_MODEL, describeAiError } from '@/lib/anthropic'
  *      local models automatically (avoids 16 GB model thrashing on 36 GB RAM);
  *      uses `LLM_LOCAL_MODEL` when set or the currently loaded model reported
  *      by `GET /models`.
- *   2. Anthropic Claude (`ANTHROPIC_API_KEY`, default `CLAUDE_MODEL`).
- *   3. Google Gemini (`GEMINI_API_KEY`, default `gemini-2.5-flash` via REST).
+ *   2. Anthropic Claude (`ANTHROPIC_API_KEY`, default `CLAUDE_STUDY_MODEL` = Opus 5.6;
+ *      override via `LLM_ANTHROPIC_MODEL`).
+ *   3. Google Gemini (`GEMINI_API_KEY`, default `gemini-3.8-flash` via REST).
  *
  * Selection is controlled by `LLM_PROVIDER` (`auto` | `local` | `anthropic` |
  * `gemini`; default `auto`: local → anthropic → gemini). Offline resilience:
@@ -43,12 +44,12 @@ export interface LlmChatResponse {
   }
 }
 
-const DEFAULT_MAX_TOKENS = 1600
+const DEFAULT_MAX_TOKENS = 4096
 const DEFAULT_TEMPERATURE = 0.35
 const LOCAL_PROBE_TIMEOUT_MS = 2000
 const LOCAL_CHAT_TIMEOUT_MS = 90_000
 const GEMINI_TIMEOUT_MS = 45_000
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash'
 
 /** Remove `<think>…</think>` reasoning blocks emitted by local reasoning models. */
 function stripReasoningBlocks(text: string): string {
@@ -161,12 +162,14 @@ async function callAnthropic(req: LlmChatRequest): Promise<LlmChatResponse> {
   if (!process.env.ANTHROPIC_API_KEY) {
     throw new Error('Anthropic API-Key nicht konfiguriert.')
   }
-  const model = process.env.LLM_ANTHROPIC_MODEL?.trim() || CLAUDE_MODEL
+  const model = process.env.LLM_ANTHROPIC_MODEL?.trim() || CLAUDE_STUDY_MODEL
   try {
+    // Deliberately omit `temperature`: Claude 5.x models reject `temperature`
+    // with HTTP 400 ("`temperature` is deprecated for this model."), matching
+    // lib/concepts.ts, lib/insights.ts, and app/api/rework/route.ts.
     const response = await anthropic.messages.create({
       model,
       max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
-      temperature: req.temperature ?? DEFAULT_TEMPERATURE,
       system: req.system,
       messages: req.messages.map(m => ({ role: m.role, content: m.content })),
     })
@@ -187,6 +190,7 @@ async function callAnthropic(req: LlmChatRequest): Promise<LlmChatResponse> {
       },
     }
   } catch (err) {
+    console.error('[llm/anthropic] failed:', err)
     throw new Error(describeAiError(err))
   }
 }
@@ -293,4 +297,51 @@ export async function generateLlmReply(req: LlmChatRequest): Promise<LlmChatResp
       ? errors[0]
       : `Kein KI-Anbieter konnte antworten (${errors.join(' · ')}).`,
   )
+}
+
+export interface LlmStatusReport {
+  preference: string
+  order: LlmProviderName[]
+  local: {
+    configured: boolean
+    reachable: boolean
+    activeModel: string | null
+  }
+  anthropic: {
+    configured: boolean
+    model: string
+  }
+  gemini: {
+    configured: boolean
+    model: string
+  }
+  workerTokenConfigured: boolean
+}
+
+/**
+ * Non-sensitive health/configuration summary for `/admin` and `/brain`.
+ * Never exposes API keys, tokens, or private Tailscale/LAN hostnames.
+ */
+export async function getLlmStatus(): Promise<LlmStatusReport> {
+  const localBase = getLocalBaseUrl()
+  const activeLocalModel = localBase ? await resolveLocalModel(localBase) : null
+
+  return {
+    preference: (process.env.LLM_PROVIDER ?? 'auto').trim().toLowerCase(),
+    order: resolveProviderOrder(),
+    local: {
+      configured: Boolean(localBase),
+      reachable: Boolean(activeLocalModel),
+      activeModel: activeLocalModel,
+    },
+    anthropic: {
+      configured: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
+      model: process.env.LLM_ANTHROPIC_MODEL?.trim() || CLAUDE_STUDY_MODEL,
+    },
+    gemini: {
+      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      model: process.env.LLM_GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+    },
+    workerTokenConfigured: Boolean(process.env.WORKER_API_TOKEN?.trim()),
+  }
 }

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { DM_Sans, Gentium_Plus } from 'next/font/google'
 import BottomNav from '@/components/BottomNav'
 import TabBar from '@/components/TabBar'
+import QuickSearchModal from '@/components/QuickSearchModal'
 import { OwnerProvider } from '@/components/OwnerContext'
 import { TabsProvider } from '@/components/TabsContext'
 import { isOwner } from '@/lib/auth'
@@ -86,6 +87,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
    ConceptLabels. Quiet at rest (no wash), soft tint when hovered/tapped. */
 ::highlight(glossary) { text-decoration: underline dotted var(--glossary-underline); text-decoration-thickness: 1.5px; text-underline-offset: 0.22em; }
 ::highlight(glossary-active) { background: var(--glossary-active-bg); text-decoration: underline solid var(--glossary-underline); text-decoration-thickness: 2px; text-underline-offset: 0.22em; }
+/* Phase B non-destructive inline reading overlays: Bible references (indigo/blue
+   subtle underline) and first-mention Concept links (calm dashed purple underline).
+   Distinct from comments (accent wash + dotted), glossary (bronze dotted), and
+   reader marks (solid thick underlines / pastel highlights). */
+::highlight(bible-ref) { text-decoration: underline solid var(--bible-ref-underline); text-decoration-thickness: 1.5px; text-underline-offset: 0.22em; }
+::highlight(bible-ref-active) { background: var(--bible-ref-active-bg); text-decoration: underline solid var(--bible-ref-underline); text-decoration-thickness: 2px; text-underline-offset: 0.22em; }
+::highlight(concept-link) { text-decoration: underline dashed var(--concept-link-underline); text-decoration-thickness: 1.25px; text-underline-offset: 0.22em; }
+::highlight(concept-link-active) { background: var(--concept-link-active-bg); text-decoration: underline solid var(--concept-link-underline); text-decoration-thickness: 1.75px; text-underline-offset: 0.22em; }
 `,
           }}
         />
@@ -115,6 +124,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <OwnerProvider initialIsOwner={owner}>
           <TabsProvider>
+            <QuickSearchModal />
             <BottomNav />
             <div className="max-w-2xl mx-auto px-4 pb-24">
               <TabBar />

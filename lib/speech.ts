@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { prisma } from './prisma'
-import { anthropic, CLAUDE_MODEL, describeAiError } from './anthropic'
+import { anthropic, CLAUDE_FAST_MODEL, describeAiError } from './anthropic'
 import { stripOriginalLanguageQuotes, buildSpeechSegments, type SpeechSegment, type ForeignSpan } from './speechText'
 
 /**
@@ -90,7 +90,7 @@ export async function generateSpeechSegments(
 
   try {
     const response = await anthropic.messages.create({
-      model: CLAUDE_MODEL,
+      model: CLAUDE_FAST_MODEL,
       max_tokens: 4096,
       system: SPEECH_SYSTEM_PROMPT,
       tools: [

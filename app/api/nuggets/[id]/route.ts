@@ -5,6 +5,7 @@ import { sanitizeDossierMeta } from '@/lib/dossierMeta'
 import { sanitizeMarkScheme } from '@/lib/marking'
 import { reindexNugget } from '@/lib/knowledgeUnits'
 import { bumpNearbyIndexVersion } from '@/lib/nearbyIndex'
+import { invalidateOverlaysCache } from '@/lib/globalOverlays'
 
 // GET /api/nuggets/:id  (?edit=1 to also return the Markdown/plain projections)
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -90,6 +91,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // Only reindex when the text actually changed — a mark add/remove lives
   // inside contentHtml too, so this also covers those; a title/tag/domain-only
   // PATCH doesn't touch the knowledge units. Fire-and-forget, same as POST.
+  if (rawContent || title !== undefined) invalidateOverlaysCache()
   if (rawContent) void reindexNugget(id)
 
   return NextResponse.json(nugget)
@@ -105,5 +107,6 @@ export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id:
   // The FK cascade already removed this nugget's KnowledgeUnit rows; the
   // in-memory /api/nearby cache just doesn't know that yet.
   bumpNearbyIndexVersion()
+  invalidateOverlaysCache()
   return new NextResponse(null, { status: 204 })
 }

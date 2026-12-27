@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Trash2, Link2, Check, Clock } from 'lucide-react'
+import Link from 'next/link'
+import { Trash2, Link2, Check, Clock, Search, Sparkles } from 'lucide-react'
+import { openQuickSearch } from '@/components/QuickSearchModal'
+import { useOwner } from '@/components/OwnerContext'
 import { encodeAnchorToken, copyDeepLink } from '@/lib/bookmarkLink'
 import { getRecentNuggets, type RecentNugget } from '@/lib/recentNuggets'
 
@@ -29,6 +32,7 @@ const SCROLL_RESTORE_KEY = 'nugget-restore-scroll'
  */
 export default function BookmarksPage() {
   const router = useRouter()
+  const { isOwner } = useOwner()
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([])
   const [loading, setLoading] = useState(true)
   // The last few nuggets opened on this device (localStorage, newest first).
@@ -78,11 +82,36 @@ export default function BookmarksPage() {
 
   return (
     <>
-      <header className="pt-3 pb-6">
-        <p className="text-xs tracking-widest uppercase mb-1" style={{ color: 'var(--muted)' }}>
-          Gemerkte Stellen
-        </p>
-        <h1 className="text-3xl">Lesezeichen</h1>
+      <header className="pt-3 pb-6 flex items-end justify-between gap-3">
+        <div>
+          <p className="text-xs tracking-widest uppercase mb-1" style={{ color: 'var(--muted)' }}>
+            Gemerkte Stellen
+          </p>
+          <h1 className="text-3xl">Lesezeichen</h1>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {isOwner && (
+            <Link
+              href="/brain"
+              className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl transition-colors"
+              style={{ background: 'var(--accent-tint)', color: 'var(--accent)', border: '1px solid var(--border)' }}
+            >
+              <Sparkles size={13} />
+              <span>Brain</span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => openQuickSearch()}
+            aria-label="Schnellsuche öffnen (Cmd+K)"
+            className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl transition-colors"
+            style={{ background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }}
+          >
+            <Search size={14} />
+            <span>Suche</span>
+            <span className="hidden sm:inline text-[10px] opacity-70">⌘K</span>
+          </button>
+        </div>
       </header>
 
       {/* Recently opened — current work surfaced without an explicit bookmark.

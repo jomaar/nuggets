@@ -4,6 +4,7 @@ import { normalizeToHtml, htmlToMarkdown, htmlToPlain, fallbackTitle } from '@/l
 import { parseMarkdownFrontmatter, sanitizeDossierMeta } from '@/lib/dossierMeta'
 import { extractAndLinkConcepts } from '@/lib/concepts'
 import { reindexNugget } from '@/lib/knowledgeUnits'
+import { invalidateOverlaysCache } from '@/lib/globalOverlays'
 
 // GET /api/nuggets?search=...&tag=...&domain=<slug>
 export async function GET(req: NextRequest) {
@@ -126,6 +127,7 @@ export async function POST(req: NextRequest) {
   // nugget (LLM segmentation + mark/comment units + local embeddings) in the
   // background, AFTER the response the user is waiting on. Never awaited, and
   // reindexNugget never throws — a failure here can't turn into a broken save.
+  invalidateOverlaysCache()
   void reindexNugget(nugget.id)
 
   // The nugget itself is already saved successfully at this point — an AI failure

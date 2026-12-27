@@ -38,11 +38,14 @@ import {
 import HoldToDeleteButton from '@/components/HoldToDeleteButton'
 import ToggleSwitch from '@/components/ToggleSwitch'
 import DossierToc, { type DossierTocHeading } from '@/components/DossierToc'
-import DossierStudyOverlays, { type ActiveGlossaryPopover } from '@/components/DossierStudyOverlays'
+import DossierStudyOverlays, { type ActiveGlossaryPopover, type ActiveBiblePopover, type ActiveConceptPopover } from '@/components/DossierStudyOverlays'
 import SectionAskSheet, { type AskSectionTarget } from '@/components/SectionAskSheet'
+import { openQuickSearch } from '@/components/QuickSearchModal'
 import { parseDossierMeta } from '@/lib/dossierMeta'
-import { extractGlossaryFromElement, findGlossaryMatches, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
-import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Waypoints, Printer, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, Plus, BookOpen, Save, Type, Hash, MessageSquare, RotateCcw, Sparkles, ListTree, BookMarked, Anchor } from 'lucide-react'
+import { extractGlossaryFromElement, findGlossaryMatches, mergeGlobalGlossaryEntries, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
+import { findBibleRefMatches, findFirstConceptMatches, type BibleRefMatch, type ConceptLinkMatch } from '@/lib/inlineOverlays'
+import type { ReadingOverlaysPayload } from '@/lib/globalOverlays'
+import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Waypoints, Printer, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, Plus, BookOpen, Save, Type, Hash, MessageSquare, RotateCcw, Sparkles, ListTree, BookMarked, Anchor, Tags } from 'lucide-react'
 
 /**
  * A scheme the legend can adopt: either a curated template or another nugget's
@@ -402,6 +405,62 @@ function clearGlossaryHighlights(): void {
   reg?.delete('glossary-active')
 }
 
+function setBibleRefHighlights(ranges: Range[]): void {
+  const reg = highlightRegistry()
+  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
+  if (!reg || !HighlightCtor) return
+  reg.delete('bible-ref')
+  if (ranges.length === 0) return
+  const hl = new HighlightCtor(...ranges)
+  hl.priority = 0
+  reg.set('bible-ref', hl)
+}
+
+function setActiveBibleRefHighlight(range: Range | null): void {
+  const reg = highlightRegistry()
+  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
+  if (!reg || !HighlightCtor) return
+  reg.delete('bible-ref-active')
+  if (!range) return
+  const hl = new HighlightCtor(range)
+  hl.priority = 2
+  reg.set('bible-ref-active', hl)
+}
+
+function clearBibleRefHighlights(): void {
+  const reg = highlightRegistry()
+  reg?.delete('bible-ref')
+  reg?.delete('bible-ref-active')
+}
+
+function setConceptLinkHighlights(ranges: Range[]): void {
+  const reg = highlightRegistry()
+  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
+  if (!reg || !HighlightCtor) return
+  reg.delete('concept-link')
+  if (ranges.length === 0) return
+  const hl = new HighlightCtor(...ranges)
+  hl.priority = 0
+  reg.set('concept-link', hl)
+}
+
+function setActiveConceptLinkHighlight(range: Range | null): void {
+  const reg = highlightRegistry()
+  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
+  if (!reg || !HighlightCtor) return
+  reg.delete('concept-link-active')
+  if (!range) return
+  const hl = new HighlightCtor(range)
+  hl.priority = 2
+  reg.set('concept-link-active', hl)
+}
+
+function clearConceptLinkHighlights(): void {
+  const reg = highlightRegistry()
+  reg?.delete('concept-link')
+  reg?.delete('concept-link-active')
+}
+
 /**
  * Smooth-scroll a range into view. By default it lands roughly at the vertical
  * centre; pass `topOffset` (a viewport-relative y in px) to instead align the
@@ -636,6 +695,16 @@ export default function NuggetDetailPage() {
   const glossaryHoverTimerRef = useRef<number>(0)
   const glossaryHideTimerRef = useRef<number>(0)
   const [askTarget, setAskTarget] = useState<AskSectionTarget | null>(null)
+  // Phase B non-destructive overlays: global glossary, inline Bible references, first-mention concept links.
+  const [readingOverlays, setReadingOverlays] = useState<ReadingOverlaysPayload | null>(null)
+  const [showBibleRefs, setShowBibleRefs] = useState(true)
+  const [showConceptLinks, setShowConceptLinks] = useState(true)
+  const [bibleRefCount, setBibleRefCount] = useState(0)
+  const [conceptLinkCount, setConceptLinkCount] = useState(0)
+  const bibleRefMatchesRef = useRef<BibleRefMatch[]>([])
+  const conceptLinkMatchesRef = useRef<ConceptLinkMatch[]>([])
+  const [activeBibleRef, setActiveBibleRef] = useState<ActiveBiblePopover | null>(null)
+  const [activeConcept, setActiveConcept] = useState<ActiveConceptPopover | null>(null)
   // Last non-collapsed DOM selection inside the content — the raw material
   // for the comment button, the link/Naheliegendes selection actions.
   const selectionRangeRef = useSelectionRange(contentRef)
@@ -847,12 +916,24 @@ export default function NuggetDetailPage() {
     setShowAnnotationMarks(sessionStorage.getItem(`nugget-annotation-marks-${id}`) !== '0')
   }, [id])
 
-  // Restore the per-nugget glossary highlight preference (default shown) and desktop sidebar collapse.
+  // Restore the per-nugget glossary/bible/concept overlay preferences (default shown)
+  // and fetch the corpus-wide overlay index (global glossary, concepts, Bible books).
   useEffect(() => {
     setShowGlossary(sessionStorage.getItem(`nugget-glossary-${id}`) !== '0')
+    setShowBibleRefs(sessionStorage.getItem(`nugget-bible-refs-${id}`) !== '0')
+    setShowConceptLinks(sessionStorage.getItem(`nugget-concept-links-${id}`) !== '0')
     try {
       setTocSidebarCollapsed(localStorage.getItem('nugget-toc-collapsed') === '1')
     } catch { /* ignore storage errors */ }
+
+    const controller = new AbortController()
+    fetch(`/api/reading-overlays?nuggetId=${encodeURIComponent(id)}`, { signal: controller.signal })
+      .then(r => (r.ok ? r.json() : null))
+      .then((data: ReadingOverlaysPayload | null) => {
+        if (data && !controller.signal.aborted) setReadingOverlays(data)
+      })
+      .catch(() => {})
+    return () => controller.abort()
   }, [id])
 
   const toggleGlossary = () => {
@@ -865,6 +946,26 @@ export default function NuggetDetailPage() {
     }
   }
 
+  const toggleBibleRefs = () => {
+    const next = !showBibleRefs
+    setShowBibleRefs(next)
+    sessionStorage.setItem(`nugget-bible-refs-${id}`, next ? '1' : '0')
+    if (!next) {
+      setActiveBibleRef(null)
+      setActiveBibleRefHighlight(null)
+    }
+  }
+
+  const toggleConceptLinks = () => {
+    const next = !showConceptLinks
+    setShowConceptLinks(next)
+    sessionStorage.setItem(`nugget-concept-links-${id}`, next ? '1' : '0')
+    if (!next) {
+      setActiveConcept(null)
+      setActiveConceptLinkHighlight(null)
+    }
+  }
+
   const toggleTocSidebar = () => {
     setTocSidebarCollapsed(prev => {
       const next = !prev
@@ -873,8 +974,8 @@ export default function NuggetDetailPage() {
     })
   }
 
-  // Extract H2/H3 headings for TOC and extract+match glossary terms (tables + el/he ConceptLabels)
-  // without mutating contentHtml or inserting any nodes into contentRef.
+  // Extract H2/H3 headings for TOC + match Global Glossary, Bible references,
+  // and first-mention Concept links without mutating contentHtml or contentRef.
   useEffect(() => {
     if (!nugget) return
     let attempts = 0
@@ -897,15 +998,36 @@ export default function NuggetDetailPage() {
         })),
       )
 
-      const { entries, glossaryTables } = extractGlossaryFromElement(root, nugget.concepts)
-      setGlossaryEntries(entries)
-      const matches = findGlossaryMatches(root, entries, glossaryTables)
-      glossaryMatchesRef.current = matches
-      setGlossaryHighlights(showGlossary && !pureText ? matches.map(m => m.range) : [])
+      const { entries: localEntries, glossaryTables } = extractGlossaryFromElement(root, nugget.concepts)
+      const mergedGlossary = mergeGlobalGlossaryEntries(localEntries, readingOverlays?.globalGlossary ?? [])
+      const glossaryMatches = findGlossaryMatches(root, mergedGlossary, glossaryTables)
+      // Surface all local dossier entries PLUS any global entries that actually appear in this text
+      const matchedEntryIds = new Set(glossaryMatches.map(m => m.entry.id))
+      const localIds = new Set(localEntries.map(e => e.id))
+      setGlossaryEntries(mergedGlossary.filter(e => localIds.has(e.id) || matchedEntryIds.has(e.id)))
+      glossaryMatchesRef.current = glossaryMatches
+      setGlossaryHighlights(showGlossary && !pureText ? glossaryMatches.map(m => m.range) : [])
+
+      // Phase B: Bible references (skip on raw Bible text nuggets themselves)
+      const isBibleNugget = nugget.contentHtml.includes('data-verse=')
+      const bibleMatches = isBibleNugget ? [] : findBibleRefMatches(root)
+      bibleRefMatchesRef.current = bibleMatches
+      setBibleRefCount(bibleMatches.length)
+      setBibleRefHighlights(showBibleRefs && !pureText ? bibleMatches.map(m => m.range) : [])
+
+      // Phase B: First-mention corpus Concept links (skip spans already claimed by glossary or Bible refs)
+      const occupiedRanges = [
+        ...glossaryMatches.map(m => m.range),
+        ...bibleMatches.map(m => m.range),
+      ]
+      const conceptMatches = findFirstConceptMatches(root, readingOverlays?.concepts ?? [], occupiedRanges)
+      conceptLinkMatchesRef.current = conceptMatches
+      setConceptLinkCount(conceptMatches.length)
+      setConceptLinkHighlights(showConceptLinks && !pureText ? conceptMatches.map(m => m.range) : [])
     }
     raf = requestAnimationFrame(scan)
     return () => cancelAnimationFrame(raf)
-  }, [nugget, annotationResolveTick, showGlossary, pureText])
+  }, [nugget, annotationResolveTick, showGlossary, showBibleRefs, showConceptLinks, pureText, readingOverlays])
 
   // Scroll-Spy: track which H2/H3 section is currently active at the top of the reading area.
   useEffect(() => {
@@ -1015,6 +1137,44 @@ export default function NuggetDetailPage() {
     setActiveGlossary(null)
     setActiveGlossaryHighlight(null)
   }, [])
+
+  const closeBiblePopover = useCallback(() => {
+    setActiveBibleRef(null)
+    setActiveBibleRefHighlight(null)
+  }, [])
+
+  const closeConceptPopover = useCallback(() => {
+    setActiveConcept(null)
+    setActiveConceptLinkHighlight(null)
+  }, [])
+
+  const hitTestBibleRef = (x: number, y: number): { match: BibleRefMatch; rect: DOMRect } | null => {
+    if (!showBibleRefs || pureText) return null
+    const SLOP = 4
+    for (const match of bibleRefMatchesRef.current) {
+      for (const rect of Array.from(match.range.getClientRects())) {
+        if (rect.width === 0 && rect.height === 0) continue
+        if (x >= rect.left - SLOP && x <= rect.right + SLOP && y >= rect.top - SLOP && y <= rect.bottom + SLOP) {
+          return { match, rect }
+        }
+      }
+    }
+    return null
+  }
+
+  const hitTestConceptLink = (x: number, y: number): { match: ConceptLinkMatch; rect: DOMRect } | null => {
+    if (!showConceptLinks || pureText) return null
+    const SLOP = 4
+    for (const match of conceptLinkMatchesRef.current) {
+      for (const rect of Array.from(match.range.getClientRects())) {
+        if (rect.width === 0 && rect.height === 0) continue
+        if (x >= rect.left - SLOP && x <= rect.right + SLOP && y >= rect.top - SLOP && y <= rect.bottom + SLOP) {
+          return { match, rect }
+        }
+      }
+    }
+    return null
+  }
 
   const handleContentPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'mouse' || !showGlossary || pureText || glossaryMatchesRef.current.length === 0) return
@@ -1747,10 +1907,12 @@ export default function NuggetDetailPage() {
     clearSearchHighlights()
   }
 
-  // Drop any lingering search/comment/glossary highlights when leaving the page.
+  // Drop any lingering search/comment/overlay highlights when leaving the page.
   useEffect(() => clearSearchHighlights, [])
   useEffect(() => clearAnnotationHighlights, [])
   useEffect(() => clearGlossaryHighlights, [])
+  useEffect(() => clearBibleRefHighlights, [])
+  useEffect(() => clearConceptLinkHighlights, [])
 
   // Spinnennetz Stufe 2: switching away from Haupt to another tab closes any
   // open panel/search first — the SAME "transient UI state doesn't survive
@@ -1774,7 +1936,11 @@ export default function NuggetDetailPage() {
     setAskTarget(null)
     setGlossaryModalOpen(false)
     closeGlossaryPopover()
+    closeBiblePopover()
+    closeConceptPopover()
     clearGlossaryHighlights()
+    clearBibleRefHighlights()
+    clearConceptLinkHighlights()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberately only reacts to the tab kind, not the (unmemoized) close functions' identity
   }, [tabs.activeTab.kind])
 
@@ -1918,12 +2084,25 @@ export default function NuggetDetailPage() {
     const anchor = (event.target as HTMLElement).closest('a')
     const href = anchor?.getAttribute('href')
     if (!href) {
-      // Not a link — check glossary tap first if a glossary term was tapped,
-      // otherwise fall through to annotation tap hit-testing.
+      // Not a link — hit-test Phase B/A inline overlays (Bible ref → Glossary → Concept)
+      // before falling through to annotation taps.
       const sel = document.getSelection()
       if (!sel || sel.isCollapsed) {
+        const bibleHit = hitTestBibleRef(event.clientX, event.clientY)
+        if (bibleHit) {
+          closeGlossaryPopover()
+          closeConceptPopover()
+          setActiveBibleRefHighlight(bibleHit.match.range)
+          setActiveBibleRef({
+            ref: bibleHit.match.ref,
+            rect: { left: bibleHit.rect.left, top: bibleHit.rect.top, bottom: bibleHit.rect.bottom, width: bibleHit.rect.width },
+          })
+          return
+        }
         const hit = hitTestGlossary(event.clientX, event.clientY)
         if (hit) {
+          closeBiblePopover()
+          closeConceptPopover()
           setActiveGlossaryHighlight(hit.match.range)
           setActiveGlossary({
             entry: hit.match.entry,
@@ -1931,7 +2110,20 @@ export default function NuggetDetailPage() {
           })
           return
         }
+        const conceptHit = hitTestConceptLink(event.clientX, event.clientY)
+        if (conceptHit) {
+          closeBiblePopover()
+          closeGlossaryPopover()
+          setActiveConceptLinkHighlight(conceptHit.match.range)
+          setActiveConcept({
+            concept: conceptHit.match.concept,
+            rect: { left: conceptHit.rect.left, top: conceptHit.rect.top, bottom: conceptHit.rect.bottom, width: conceptHit.rect.width },
+          })
+          return
+        }
         if (activeGlossary) closeGlossaryPopover()
+        if (activeBibleRef) closeBiblePopover()
+        if (activeConcept) closeConceptPopover()
       }
       handleAnnotationTap(event)
       return
@@ -2215,6 +2407,19 @@ export default function NuggetDetailPage() {
               <ChevronDown size={16} />
             </button>
             <button
+              onClick={() => {
+                const q = query
+                closeSearch()
+                openQuickSearch(q)
+              }}
+              aria-label="Im gesamten Wissensbestand suchen (Cmd+K)"
+              title="Im gesamten Wissensbestand suchen (⌘K)"
+              className="text-[11px] px-2 py-1 rounded-lg whitespace-nowrap"
+              style={{ color: 'var(--accent)', border: '1px solid var(--border)', background: 'var(--surface)' }}
+            >
+              Alle
+            </button>
+            <button
               onClick={closeSearch}
               aria-label="Suche schließen"
               className="flex items-center justify-center p-1 rounded-lg"
@@ -2273,6 +2478,24 @@ export default function NuggetDetailPage() {
                   checked={showGlossary}
                   disabled={pureText}
                   onChange={toggleGlossary}
+                />
+              )}
+              {bibleRefCount > 0 && (
+                <SettingsToggleTile
+                  icon={<BookOpen size={15} />}
+                  label="Bibelstellen"
+                  checked={showBibleRefs}
+                  disabled={pureText}
+                  onChange={toggleBibleRefs}
+                />
+              )}
+              {conceptLinkCount > 0 && (
+                <SettingsToggleTile
+                  icon={<Tags size={15} />}
+                  label="Konzept-Links"
+                  checked={showConceptLinks}
+                  disabled={pureText}
+                  onChange={toggleConceptLinks}
                 />
               )}
             </div>
@@ -2631,6 +2854,17 @@ export default function NuggetDetailPage() {
           onPopoverPointerLeave={() => {
             clearTimeout(glossaryHideTimerRef.current)
             glossaryHideTimerRef.current = window.setTimeout(closeGlossaryPopover, 180)
+          }}
+          activeBibleRef={activeBibleRef}
+          onCloseBibleRef={closeBiblePopover}
+          activeConcept={activeConcept}
+          onCloseConcept={closeConceptPopover}
+          onOpenPeek={(targetNuggetId, title, anchor) => {
+            tabs.openNuggetId(
+              targetNuggetId,
+              title,
+              anchor ? { anchor, commentText: null } : null,
+            )
           }}
         />
       </div>

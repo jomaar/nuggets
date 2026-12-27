@@ -6,7 +6,8 @@ import DomainIcon from '@/components/DomainIcon'
 import { shortName } from '@/components/DomainChips'
 import { useOwner } from '@/components/OwnerContext'
 import { getLastDomainSlug, setLastDomainSlug } from '@/lib/lastDomain'
-import { Settings, Footprints, BookOpen } from 'lucide-react'
+import { Settings, Footprints, BookOpen, Search, Sparkles } from 'lucide-react'
+import { openQuickSearch } from '@/components/QuickSearchModal'
 
 interface Domain {
   id: string
@@ -104,6 +105,26 @@ export default function AllPage() {
             )}
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openQuickSearch(search)}
+              aria-label="Hybride Schnellsuche öffnen (Cmd+K)"
+              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg whitespace-nowrap"
+              style={{ color: 'var(--accent)', border: '1px solid var(--border)', background: 'var(--surface)' }}
+            >
+              <Search size={13} strokeWidth={1.75} />
+              <span className="hidden sm:inline">⌘K</span>
+            </button>
+            {isOwner && (
+              <Link
+                href="/brain"
+                className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg whitespace-nowrap"
+                style={{ color: 'var(--accent)', border: '1px solid var(--border)', background: 'var(--accent-tint)' }}
+              >
+                <Sparkles size={13} strokeWidth={1.75} />
+                <span className="hidden sm:inline">Brain</span>
+              </Link>
+            )}
             {/* Cross-nugget marks overview — public (marks are readable content
                 like the rest), reflects the currently active domain filter. */}
             <Link

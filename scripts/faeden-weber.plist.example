@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS launchd template for the local MacBook Max "Fäden-Weber" worker.
+  Copy to ~/Library/LaunchAgents/de.nuggets.faeden-weber.plist, fill in your
+  real local paths + WORKER_API_TOKEN (NEVER commit real tokens/URLs!), then:
+    launchctl load ~/Library/LaunchAgents/de.nuggets.faeden-weber.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>de.nuggets.faeden-weber</string>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/YOUR_USER/dev/nuggets</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/npx</string>
+    <string>tsx</string>
+    <string>scripts/faeden-weber.ts</string>
+    <string>--weave</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>NUGGETS_BASE_URL</key>
+    <string>https://YOUR_NUGGETS_HOST</string>
+    <key>WORKER_API_TOKEN</key>
+    <string>REPLACE_WITH_SHARED_WORKER_TOKEN</string>
+    <key>LLM_PROVIDER</key>
+    <string>local</string>
+    <key>LLM_LOCAL_BASE_URL</key>
+    <string>http://127.0.0.1:1234/v1</string>
+  </dict>
+
+  <!-- Run every 15 minutes (900 seconds) while the Mac is awake -->
+  <key>StartInterval</key>
+  <integer>900</integer>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/nuggets-faeden-weber.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/nuggets-faeden-weber.err.log</string>
+</dict>
+</plist>
