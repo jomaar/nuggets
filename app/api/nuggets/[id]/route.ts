@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { normalizeToHtml, htmlToMarkdown, htmlToPlain } from '@/lib/content'
+import { sanitizeDossierMeta } from '@/lib/dossierMeta'
 import { sanitizeMarkScheme } from '@/lib/marking'
 import { reindexNugget } from '@/lib/knowledgeUnits'
 import { bumpNearbyIndexVersion } from '@/lib/nearbyIndex'
@@ -25,6 +26,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       tags:        true,
       markScheme:  true,
       markTemplateId: true,
+      dossierMeta: true,
       domainId:    true,
       createdAt:   true,
       analyzedAt:  true,
@@ -47,7 +49,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const body = await req.json()
-  const { content, contentMarkdown, contentHtml: contentHtmlInput, title, sourceUrl, sourceLabel, aiChatUrl, tags, domainId, markScheme, markTemplateId } = body
+  const { content, contentMarkdown, contentHtml: contentHtmlInput, title, sourceUrl, sourceLabel, aiChatUrl, tags, domainId, markScheme, markTemplateId, dossierMeta } = body
 
   const data: Record<string, unknown> = {}
   // Canonical content is HTML (includes highlight <mark>s); Markdown is derived for the AI.
@@ -74,6 +76,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // its long-form glossary. Empty string / null clears the reference; marks keep
   // rendering from `markScheme` either way, so this is purely descriptive.
   if (markTemplateId !== undefined) data.markTemplateId = markTemplateId || null
+  if (dossierMeta !== undefined) {
+    const sanitized = sanitizeDossierMeta(dossierMeta)
+    data.dossierMeta = sanitized ? JSON.stringify(sanitized) : null
+  }
 
   const nugget = await prisma.nugget.update({
     where: { id },

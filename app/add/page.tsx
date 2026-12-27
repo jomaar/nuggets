@@ -2,9 +2,9 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import { marked } from 'marked'
 import TurndownService from 'turndown'
-import { htmlToMarkdown, stripForeignStyling, stripImportBallast } from '@/lib/content'
+import { htmlToMarkdown, normalizeToHtml, stripForeignStyling, stripImportBallast } from '@/lib/content'
+import { parseMarkdownFrontmatter, type DossierMeta } from '@/lib/dossierMeta'
 import { detectBibleText, convertBibleText, type BibleConversion } from '@/lib/bible'
 import { countPlainText } from '@/lib/textStats'
 import DomainChips from '@/components/DomainChips'
@@ -48,6 +48,8 @@ export default function AddPage() {
   // Sammelmodus: off = save without AI analysis; it's triggered later from the single view
   const [analyzeNow, setAnalyzeNow]   = useState(true)
   const [title, setTitle]             = useState('')
+  // Structured dossier metadata extracted from YAML frontmatter (corpus_scope, personal_anchors, id, date).
+  const [dossierMeta, setDossierMeta] = useState<DossierMeta | null>(null)
   // Result of a Bible conversion; non-null also suppresses re-detection.
   const [bibleConverted, setBibleConverted] = useState<BibleConversion | null>(null)
   const [showConfirm, setShowConfirm] = useState(false)
@@ -230,6 +232,23 @@ export default function AddPage() {
     })
   }
 
+  /** Apply parsed YAML frontmatter to the form fields and strip it from the body. */
+  const applyFrontmatter = (raw: string, noticePrefix?: string) => {
+    const parsed = parseMarkdownFrontmatter(raw)
+    if (!parsed.hasFrontmatter) return false
+    setContent(parsed.body)
+    setBibleConverted(null)
+    if (parsed.title) setTitle(parsed.title)
+    if (parsed.tags.length > 0) setTags(parsed.tags.join(', '))
+    if (parsed.meta) setDossierMeta(parsed.meta)
+    // Preserve dossier structure (Greek blockquotes, tables, Mermaid diagrams) verbatim by default.
+    setReviseContent(false)
+    setImportNotice(
+      `${noticePrefix ? `${noticePrefix}: ` : ''}YAML-Frontmatter erkannt — Titel, Tags${parsed.meta ? ' & Dossier-Metadaten' : ''} übernommen. ✨ KI-Überarbeitung deaktiviert, um Dossier-Struktur zu bewahren.`,
+    )
+    return true
+  }
+
   const handleFileLoad = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -239,7 +258,7 @@ export default function AddPage() {
       if (file.name.endsWith('.html') || file.name.endsWith('.htm')) {
         const td = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-' })
         setContent(td.turndown(stripImportBallast(text)))
-      } else {
+      } else if (!applyFrontmatter(text, file.name)) {
         setContent(text)
       }
     }
@@ -294,6 +313,7 @@ export default function AddPage() {
         body: JSON.stringify({
           contentMarkdown: content,
           title: title.trim() || undefined,
+          dossierMeta: dossierMeta ?? undefined,
           domainId:    domainId    || null,
           sourceUrl:   sourceUrl   || null,
           sourceLabel: sourceLabel || null,
@@ -359,6 +379,15 @@ export default function AddPage() {
   const bible = useMemo(
     () => (bibleConverted ? null : detectBibleText(content)),
     [content, bibleConverted]
+  )
+
+  // Live YAML frontmatter detection for pasted Markdown dossiers.
+  const detectedFrontmatter = useMemo(
+    () => {
+      const parsed = parseMarkdownFrontmatter(content)
+      return parsed.hasFrontmatter ? parsed : null
+    },
+    [content],
   )
 
   // Convert to scroll-style flow text with <sup data-verse> markers. AI revision
@@ -478,6 +507,57 @@ export default function AddPage() {
           {/* Live length meter above the field — turns accent once the soft
               threshold is exceeded. */}
           <TextStatsBar stats={stats} warn={tooLong} className="mb-1.5" />
+          {detectedFrontmatter && (
+            <div
+              className="mb-2 p-3 rounded-xl flex items-center justify-between gap-3"
+              style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+            >
+              <p className="text-xs" style={{ color: 'var(--ink)' }}>
+                📄 <strong>YAML-Frontmatter erkannt</strong>
+                {detectedFrontmatter.title ? `: ${detectedFrontmatter.title}` : ''}
+                {' '}— Metadaten trennen und übernehmen?
+              </p>
+              <button
+                type="button"
+                onClick={() => applyFrontmatter(content)}
+                className="text-xs px-3 py-1 rounded-lg shrink-0 transition-all active:scale-95"
+                style={{ background: 'var(--accent)', color: 'white' }}
+              >
+                Übernehmen
+              </button>
+            </div>
+          )}
+          {dossierMeta && (
+            <div
+              className="mb-2 p-3 rounded-xl flex flex-col gap-1.5"
+              style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium" style={{ color: 'var(--ink)' }}>
+                  📚 Dossier-Metadaten
+                  {dossierMeta.date ? ` · ${dossierMeta.date}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDossierMeta(null)}
+                  className="text-xs"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  Entfernen
+                </button>
+              </div>
+              {dossierMeta.corpusScope && dossierMeta.corpusScope.length > 0 && (
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                  <strong style={{ color: 'var(--ink)' }}>Corpus:</strong> {dossierMeta.corpusScope.join(' · ')}
+                </p>
+              )}
+              {dossierMeta.personalAnchors && dossierMeta.personalAnchors.length > 0 && (
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                  <strong style={{ color: 'var(--ink)' }}>Anker:</strong> {dossierMeta.personalAnchors.join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
           {bible && (
             <div
               className="mb-2 p-3 rounded-xl flex items-center justify-between gap-3"
@@ -519,7 +599,7 @@ export default function AddPage() {
             <div
               className="nugget-content"
               style={{ ...inputStyle, minHeight: '12rem' }}
-              dangerouslySetInnerHTML={{ __html: marked(content) as string }}
+              dangerouslySetInnerHTML={{ __html: normalizeToHtml(content) }}
             />
           )}
           {extractError && (
@@ -556,6 +636,21 @@ export default function AddPage() {
             </button>
           </div>
         </div>
+
+        {/* Optional explicit title — shown whenever pre-filled (dossier, Bible, Drive, PDF) or editable */}
+        {(title || dossierMeta) && (
+          <div>
+            <label className="text-xs tracking-widest uppercase mb-2 block" style={{ color: 'var(--muted)' }}>
+              Titel
+            </label>
+            <input
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              placeholder="Titel (optional — wird sonst von der KI erzeugt)"
+              style={inputStyle}
+            />
+          </div>
+        )}
 
         {/* Source */}
         <div className="grid grid-cols-2 gap-3">

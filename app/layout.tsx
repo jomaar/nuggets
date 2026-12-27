@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next'
-import { DM_Sans } from 'next/font/google'
+import { DM_Sans, Gentium_Plus } from 'next/font/google'
 import BottomNav from '@/components/BottomNav'
 import TabBar from '@/components/TabBar'
 import { OwnerProvider } from '@/components/OwnerContext'
@@ -15,6 +15,17 @@ const dmSans = DM_Sans({
   // what made emphasised text look barely different from the body.
   weight: ['300', '400', '500', '600', '700'],
   variable: '--font-dm-sans',
+  display: 'swap',
+})
+
+// Polytonic Greek & Greek Extended typeface (unicode-range scoped by Next.js
+// to Greek glyphs only, so Latin/German prose remains in DM Sans while Greek
+// breathing marks, accents and iota subscripts render crisply).
+const gentiumPlus = Gentium_Plus({
+  subsets: ['greek', 'greek-ext'],
+  weight: ['400', '700'],
+  style: ['normal', 'italic'],
+  variable: '--font-greek',
   display: 'swap',
 })
 
@@ -48,7 +59,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const owner = await isOwner()
   return (
     // suppressHydrationWarning: the boot scripts below set attributes on <html>.
-    <html lang="de" className={dmSans.variable} suppressHydrationWarning>
+    <html lang="de" className={`${dmSans.variable} ${gentiumPlus.variable}`} suppressHydrationWarning>
       <head>
         <link rel="apple-touch-icon" href="/icon-192.png" />
         {/* CSS Custom Highlight API rules for in-nugget search. Kept inline
@@ -70,6 +81,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
    solid colour underline the owner applied themselves — this must never be
    mistaken for a real markierung. */
 ::highlight(nearby-source) { background: color-mix(in srgb, #0d9488 14%, transparent); text-decoration: underline wavy #0d9488; text-decoration-thickness: 2px; text-underline-offset: 0.22em; }
+/* Dossier glossary overlay — non-destructive underline on Greek/Hebrew terms
+   and transliterations matched against the dossier's glossary table or el/he
+   ConceptLabels. Quiet at rest (no wash), soft tint when hovered/tapped. */
+::highlight(glossary) { text-decoration: underline dotted var(--glossary-underline); text-decoration-thickness: 1.5px; text-underline-offset: 0.22em; }
+::highlight(glossary-active) { background: var(--glossary-active-bg); text-decoration: underline solid var(--glossary-underline); text-decoration-thickness: 2px; text-underline-offset: 0.22em; }
 `,
           }}
         />

@@ -68,6 +68,15 @@
      the hue is computed, only the lightness depends on the theme. */
   --community-ink-l:  40%;
   --community-wash-l: 94%;
+
+  /* Dossier study mode (Phase A): Bible/Greek blockquotes, tables, glossary */
+  --quote-bg:             #F7F7FB;
+  --quote-border:         #5B6AD0;
+  --quote-label:          #4552A8;
+  --table-stripe:         rgba(28, 28, 30, 0.025);
+  --glossary-underline:   #8C6D3F;
+  --glossary-active-bg:   rgba(168, 128, 60, 0.15);
+  --toc-active-bg:        var(--accent-tint);
 }
 
 /* ── Reading themes (lib/readingTheme.ts) ──────────────────────────────────
@@ -95,6 +104,14 @@
 
     --community-wash-l: 88%;
     --community-ink-l:  34%;
+
+    --quote-bg:             #EFE5CE;
+    --quote-border:         #8C6F47;
+    --quote-label:          #6B5030;
+    --table-stripe:         rgba(74, 55, 40, 0.04);
+    --glossary-underline:   #8A6530;
+    --glossary-active-bg:   rgba(155, 110, 42, 0.16);
+    --toc-active-bg:        #E6D9BE;
   }
 
   :root[data-theme="dark"] {
@@ -148,6 +165,14 @@
 
     --community-wash-l: 17%;
     --community-ink-l:  70%;
+
+    --quote-bg:             #292623;
+    --quote-border:         #7C8CE0;
+    --quote-label:          #A6B3F2;
+    --table-stripe:         rgba(255, 255, 255, 0.03);
+    --glossary-underline:   #C8A86B;
+    --glossary-active-bg:   rgba(200, 168, 107, 0.20);
+    --toc-active-bg:        var(--accent-tint);
   }
 
   /* Bold body text needs more contrast than the mid-tone accent offers. */
@@ -322,6 +347,7 @@ h1, h2, h3, .serif {
 .nugget-content {
   overflow-wrap: break-word;
   word-break: break-word;
+  font-family: var(--font-greek), -apple-system, BlinkMacSystemFont, system-ui, var(--font-dm-sans), sans-serif;
 }
 .nugget-content pre {
   white-space: pre-wrap;
@@ -354,11 +380,38 @@ h1, h2, h3, .serif {
 .nugget-content strong { font-weight: 700; color: var(--accent); }
 .nugget-content a  { color: var(--accent-light); text-decoration: underline; }
 .nugget-content blockquote {
-  border-left: 3px solid var(--accent);
-  padding-left: 1em;
-  margin: 0.8em 0;
-  color: var(--muted);
+  border-left: 3px solid var(--quote-border);
+  background: var(--quote-bg);
+  padding: 0.65em 1em;
+  border-radius: 0 10px 10px 0;
+  margin: 0.85em 0;
+  color: var(--ink);
+  font-style: normal;
+  line-height: 1.55;
+}
+.nugget-content blockquote p {
+  margin: 0.3em 0;
+  line-height: 1.55;
+}
+.nugget-content blockquote p:first-child {
+  margin-top: 0;
+}
+.nugget-content blockquote p:last-child {
+  margin-bottom: 0;
+}
+/* Multi-layer Greek/Bible quotes (Greek original + *wörtlich:* + *sinngemäß:*):
+   elevate the original line subtly and style the translation labels cleanly. */
+.nugget-content blockquote:has(> p:nth-child(2)) > p:first-child {
+  font-size: 1.04em;
+  line-height: 1.65;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.nugget-content blockquote p > em:first-child {
+  color: var(--quote-label);
   font-style: italic;
+  font-weight: 500;
+  margin-right: 0.25em;
 }
 .nugget-content code {
   background: var(--warm);
@@ -373,12 +426,70 @@ h1, h2, h3, .serif {
    pushing out the page — same rule as the mermaid diagrams above. */
 .nugget-content .tableWrapper {
   overflow-x: auto;
-  margin: 0.6em 0;
+  margin: 0.8em 0;
+  container-type: inline-size;
+  max-inline-size: 100%;
+  border-radius: 10px;
 }
 .nugget-content table {
   border-collapse: collapse;
   table-layout: fixed;
   width: 100%;
+}
+/* Read-only tables: let columns size naturally to their content (within horizontal
+   scroll on narrow screens) instead of squishing 5-column comparison tables. */
+.tiptap-readonly .nugget-content table,
+.tiptap-readonly table {
+  table-layout: auto;
+  min-width: 100%;
+}
+.nugget-content tbody tr:nth-child(even) td {
+  background: var(--table-stripe);
+}
+.nugget-content tr.dossier-row-hidden {
+  display: none !important;
+}
+/* Stacked card view for narrow screens (toggled per table via .dossier-table-cards
+   or automatically in compact card mode). Labels come from CSS attr(data-col-label)
+   so zero DOM text nodes are injected into contentRef. */
+.nugget-content .tableWrapper.dossier-table-cards table,
+.nugget-content .tableWrapper.dossier-table-cards thead,
+.nugget-content .tableWrapper.dossier-table-cards tbody,
+.nugget-content .tableWrapper.dossier-table-cards tr,
+.nugget-content .tableWrapper.dossier-table-cards th,
+.nugget-content .tableWrapper.dossier-table-cards td {
+  display: block;
+  width: 100%;
+}
+.nugget-content .tableWrapper.dossier-table-cards thead,
+.nugget-content .tableWrapper.dossier-table-cards tbody > tr:first-child:has(th) {
+  display: none;
+}
+.nugget-content .tableWrapper.dossier-table-cards tbody tr {
+  margin-bottom: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.nugget-content .tableWrapper.dossier-table-cards tbody tr td {
+  border: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  background: transparent;
+  padding: 0.45em 0.75em;
+}
+.nugget-content .tableWrapper.dossier-table-cards tbody tr td:last-child {
+  border-bottom: none;
+}
+.nugget-content .tableWrapper.dossier-table-cards tbody tr td[data-col-label]::before {
+  content: attr(data-col-label);
+  display: block;
+  font-size: 0.72em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 0.15em;
 }
 /* Force the table to read as ordinary body text. Two things override the
    surrounding font otherwise: browsers apply a UA font to tables in some
@@ -694,7 +805,7 @@ h1, h2, h3, .serif {
   outline: none;
   min-height: 120px;
   padding: 0.75rem;
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-greek), 'DM Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   /* User-adjustable nugget reading size — set on <html> from localStorage (see
      lib/nuggetFontSize.ts + the inline boot script in layout.tsx). This is the
      ONE place the nugget body text size is defined (read + edit); the rest of
@@ -887,9 +998,99 @@ h1, h2, h3, .serif {
   color: var(--muted);
 }
 
+/* ── Dossier Study Mode (Phase A): TOC sidebar/drawer, glossary popover,
+   table controls, and section AI ask button ────────────────────────────── */
+.dossier-toc-sidebar {
+  display: none;
+}
+@media screen and (min-width: 1200px) {
+  .dossier-toc-sidebar {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    top: calc(var(--tabbar-h, 0px) + 4.75rem);
+    left: max(1rem, calc(50vw - 21rem - 266px));
+    width: 246px;
+    max-height: calc(100dvh - 8.5rem);
+    z-index: 25;
+  }
+}
+
+/* Mobile / collapsed TOC navigation drawer using native <dialog>.
+   Follows Modern Web Guidance navigation-drawer patterns. */
+.dossier-toc-dialog {
+  inset: 0;
+  width: 100vw;
+  height: 100svh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+.dossier-toc-dialog::backdrop {
+  background: rgba(20, 18, 16, 0.45);
+}
+.dossier-toc-sheet {
+  width: min(21rem, 84vw);
+  height: 100svh;
+  background: var(--surface);
+  color: var(--ink);
+  border-right: 1px solid var(--border);
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: dossier-drawer-in 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes dossier-drawer-in {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(0); }
+}
+
+.glossary-popover {
+  font-family: var(--font-greek), -apple-system, BlinkMacSystemFont, system-ui, var(--font-dm-sans), sans-serif;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+}
+
+.dossier-section-ask-btn {
+  opacity: 0.58;
+  transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.dossier-section-ask-btn:hover,
+.dossier-section-ask-btn:focus-visible {
+  opacity: 1;
+}
+
+/* Reserve clean breathing room for the outside-contentRef overlay controls
+   (table filter/card pills above each table, and per-section AI button to the
+   right of H2/H3 headings) without injecting any DOM into contentRef. */
+.dossier-study-mode .tableWrapper {
+  margin-top: 2.15em;
+}
+.dossier-study-owner h2,
+.dossier-study-owner h3 {
+  padding-right: 2.25rem;
+}
+
+/* On desktop (>= 1200px) when the left sidebar is open, hide the redundant
+   sticky-bar chapter strip; show it on narrow screens or when collapsed. */
+@media screen and (min-width: 1200px) {
+  .dossier-toc-strip-mobile-only {
+    display: none;
+  }
+}
+
 @media print {
   /* Hide app chrome so only the document prints. */
-  nav, .no-print { display: none !important; }
+  nav, .no-print, .dossier-toc-sidebar, .dossier-overlay-ui { display: none !important; }
 
   /* White page — the app's grey background (var(--bg)) would otherwise print
      behind the text since print-color-adjust is forced to exact below. */

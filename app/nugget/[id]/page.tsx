@@ -37,7 +37,12 @@ import {
 } from '@/lib/nuggetFontSize'
 import HoldToDeleteButton from '@/components/HoldToDeleteButton'
 import ToggleSwitch from '@/components/ToggleSwitch'
-import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Waypoints, Printer, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, Plus, BookOpen, Save, Type, Hash, MessageSquare, RotateCcw, Sparkles } from 'lucide-react'
+import DossierToc, { type DossierTocHeading } from '@/components/DossierToc'
+import DossierStudyOverlays, { type ActiveGlossaryPopover } from '@/components/DossierStudyOverlays'
+import SectionAskSheet, { type AskSectionTarget } from '@/components/SectionAskSheet'
+import { parseDossierMeta } from '@/lib/dossierMeta'
+import { extractGlossaryFromElement, findGlossaryMatches, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
+import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Waypoints, Printer, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, Plus, BookOpen, Save, Type, Hash, MessageSquare, RotateCcw, Sparkles, ListTree, BookMarked, Anchor } from 'lucide-react'
 
 /**
  * A scheme the legend can adopt: either a curated template or another nugget's
@@ -136,6 +141,7 @@ interface Nugget {
   tags: string
   markScheme: string
   markTemplateId: string | null
+  dossierMeta: string | null
   domain: Domain | null
   concepts: NuggetConceptEntry[]
   createdAt: string
@@ -367,6 +373,35 @@ function clearAnnotationHighlights(): void {
   reg?.delete('annotation-active')
 }
 
+/** Paint matched Greek/Hebrew glossary terms via CSS Custom Highlight API (no DOM mutation). */
+function setGlossaryHighlights(ranges: Range[]): void {
+  const reg = highlightRegistry()
+  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
+  if (!reg || !HighlightCtor) return
+  reg.delete('glossary')
+  if (ranges.length === 0) return
+  const hl = new HighlightCtor(...ranges)
+  hl.priority = 0
+  reg.set('glossary', hl)
+}
+
+function setActiveGlossaryHighlight(range: Range | null): void {
+  const reg = highlightRegistry()
+  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
+  if (!reg || !HighlightCtor) return
+  reg.delete('glossary-active')
+  if (!range) return
+  const hl = new HighlightCtor(range)
+  hl.priority = 2
+  reg.set('glossary-active', hl)
+}
+
+function clearGlossaryHighlights(): void {
+  const reg = highlightRegistry()
+  reg?.delete('glossary')
+  reg?.delete('glossary-active')
+}
+
 /**
  * Smooth-scroll a range into view. By default it lands roughly at the vertical
  * centre; pass `topOffset` (a viewport-relative y in px) to instead align the
@@ -584,6 +619,23 @@ export default function NuggetDetailPage() {
   // Wraps the reading content; used to record how far into it the user scrolled
   // so the edit view can restore the same position, and to locate highlight marks.
   const contentRef = useRef<HTMLDivElement>(null)
+  // Outer positioned container wrapping BOTH contentRef and DossierStudyOverlays
+  // so interactive overlays (table filter, section AI button) live strictly outside contentRef.
+  const studyContainerRef = useRef<HTMLDivElement>(null)
+  // Dossier study mode (Phase A): TOC headings, scroll-spy, glossary overlay, section AI dialog.
+  const [tocHeadings, setTocHeadings] = useState<DossierTocHeading[]>([])
+  const [activeHeadingIdx, setActiveHeadingIdx] = useState<number>(0)
+  const [tocDrawerOpen, setTocDrawerOpen] = useState(false)
+  const [tocSidebarCollapsed, setTocSidebarCollapsed] = useState(false)
+  const [showGlossary, setShowGlossary] = useState(true)
+  const [glossaryEntries, setGlossaryEntries] = useState<GlossaryEntry[]>([])
+  const glossaryMatchesRef = useRef<GlossaryMatch[]>([])
+  const [activeGlossary, setActiveGlossary] = useState<ActiveGlossaryPopover | null>(null)
+  const [glossaryModalOpen, setGlossaryModalOpen] = useState(false)
+  const [glossaryFilter, setGlossaryFilter] = useState('')
+  const glossaryHoverTimerRef = useRef<number>(0)
+  const glossaryHideTimerRef = useRef<number>(0)
+  const [askTarget, setAskTarget] = useState<AskSectionTarget | null>(null)
   // Last non-collapsed DOM selection inside the content — the raw material
   // for the comment button, the link/Naheliegendes selection actions.
   const selectionRangeRef = useSelectionRange(contentRef)
@@ -794,6 +846,199 @@ export default function NuggetDetailPage() {
   useEffect(() => {
     setShowAnnotationMarks(sessionStorage.getItem(`nugget-annotation-marks-${id}`) !== '0')
   }, [id])
+
+  // Restore the per-nugget glossary highlight preference (default shown) and desktop sidebar collapse.
+  useEffect(() => {
+    setShowGlossary(sessionStorage.getItem(`nugget-glossary-${id}`) !== '0')
+    try {
+      setTocSidebarCollapsed(localStorage.getItem('nugget-toc-collapsed') === '1')
+    } catch { /* ignore storage errors */ }
+  }, [id])
+
+  const toggleGlossary = () => {
+    const next = !showGlossary
+    setShowGlossary(next)
+    sessionStorage.setItem(`nugget-glossary-${id}`, next ? '1' : '0')
+    if (!next) {
+      setActiveGlossary(null)
+      setActiveGlossaryHighlight(null)
+    }
+  }
+
+  const toggleTocSidebar = () => {
+    setTocSidebarCollapsed(prev => {
+      const next = !prev
+      try { localStorage.setItem('nugget-toc-collapsed', next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  // Extract H2/H3 headings for TOC and extract+match glossary terms (tables + el/he ConceptLabels)
+  // without mutating contentHtml or inserting any nodes into contentRef.
+  useEffect(() => {
+    if (!nugget) return
+    let attempts = 0
+    let raf = 0
+    const scan = () => {
+      const root = contentRef.current
+      const ready = !!root && (root.textContent ?? '').trim().length > 0
+      if (!ready && attempts++ < 40) {
+        raf = requestAnimationFrame(scan)
+        return
+      }
+      if (!root) return
+
+      const headingEls = Array.from(root.querySelectorAll('h2, h3')) as HTMLElement[]
+      setTocHeadings(
+        headingEls.map((el, index) => ({
+          index,
+          level: el.tagName === 'H2' ? 2 : 3,
+          text: (el.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        })),
+      )
+
+      const { entries, glossaryTables } = extractGlossaryFromElement(root, nugget.concepts)
+      setGlossaryEntries(entries)
+      const matches = findGlossaryMatches(root, entries, glossaryTables)
+      glossaryMatchesRef.current = matches
+      setGlossaryHighlights(showGlossary && !pureText ? matches.map(m => m.range) : [])
+    }
+    raf = requestAnimationFrame(scan)
+    return () => cancelAnimationFrame(raf)
+  }, [nugget, annotationResolveTick, showGlossary, pureText])
+
+  // Scroll-Spy: track which H2/H3 section is currently active at the top of the reading area.
+  useEffect(() => {
+    if (tocHeadings.length < 2) return
+    const updateActive = () => {
+      const root = contentRef.current
+      if (!root) return
+      const els = Array.from(root.querySelectorAll('h2, h3')) as HTMLElement[]
+      if (els.length === 0) return
+      const threshold = (stickyRef.current?.getBoundingClientRect().bottom ?? 0) + 40
+      let current = 0
+      for (let i = 0; i < els.length; i++) {
+        if (els[i].getBoundingClientRect().top <= threshold) current = i
+        else break
+      }
+      setActiveHeadingIdx(current)
+    }
+    updateActive()
+    window.addEventListener('scroll', updateActive, { passive: true })
+    window.addEventListener('resize', updateActive)
+    return () => {
+      window.removeEventListener('scroll', updateActive)
+      window.removeEventListener('resize', updateActive)
+    }
+  }, [tocHeadings])
+
+  /** Smooth-scroll to the index-th H2/H3 heading below the sticky bar. */
+  const scrollToHeading = (headingIndex: number) => {
+    const el = contentRef.current?.querySelectorAll('h2, h3')[headingIndex] as HTMLElement | undefined
+    if (!el) return
+    const stickyBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 0
+    const top = window.scrollY + el.getBoundingClientRect().top - stickyBottom - 16
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    setActiveHeadingIdx(headingIndex)
+  }
+
+  /**
+   * Open the contextual section AI dialog for the index-th H2/H3 heading.
+   * Extracts that section's text up to the next heading of equal or higher level
+   * and builds a W3C text-quote anchor on the heading so answers can be pinned
+   * with 1 click as a persistent Annotation.
+   */
+  const openAskForHeading = (headingIndex: number) => {
+    const root = contentRef.current
+    if (!root) return
+    const headings = Array.from(root.querySelectorAll('h2, h3')) as HTMLElement[]
+    const headingEl = headings[headingIndex]
+    if (!headingEl) return
+
+    const level = headingEl.tagName === 'H2' ? 2 : 3
+    const headingText = (headingEl.textContent ?? '').replace(/\s+/g, ' ').trim()
+
+    const parts: string[] = [headingText]
+    let sibling = headingEl.nextElementSibling
+    while (sibling) {
+      const tag = sibling.tagName
+      if (tag === 'H1' || tag === 'H2' || (level === 3 && tag === 'H3')) break
+      const txt = (sibling.textContent ?? '').replace(/\s+/g, ' ').trim()
+      if (txt) parts.push(txt)
+      sibling = sibling.nextElementSibling
+    }
+
+    const headingRange = document.createRange()
+    headingRange.selectNodeContents(headingEl)
+    const anchor = buildRangeAnchor(root, headingRange)
+
+    setActiveGlossary(null)
+    setActiveGlossaryHighlight(null)
+    setAskTarget({
+      heading: headingText,
+      text: parts.join('\n\n'),
+      anchor,
+    })
+  }
+
+  /** Persist an AI answer as a standard Annotation anchored to the section heading. */
+  const pinAiAnswerAsAnnotation = async (anchor: AnchorToken, markdownBody: string): Promise<string | null> => {
+    const res = await fetch('/api/annotations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nuggetId: id, ...anchor, body: markdownBody }),
+    })
+    if (!res.ok) return null
+    const created: NuggetAnnotation = await res.json()
+    setAnnotations(prev => [...prev, created])
+    return created.id
+  }
+
+  /** Hit-test a viewport coordinate against all matched glossary Ranges. */
+  const hitTestGlossary = (x: number, y: number): { match: GlossaryMatch; rect: DOMRect } | null => {
+    if (!showGlossary || pureText) return null
+    const SLOP = 3
+    for (const match of glossaryMatchesRef.current) {
+      for (const rect of Array.from(match.range.getClientRects())) {
+        if (rect.width === 0 && rect.height === 0) continue
+        if (x >= rect.left - SLOP && x <= rect.right + SLOP && y >= rect.top - SLOP && y <= rect.bottom + SLOP) {
+          return { match, rect }
+        }
+      }
+    }
+    return null
+  }
+
+  const closeGlossaryPopover = useCallback(() => {
+    clearTimeout(glossaryHoverTimerRef.current)
+    clearTimeout(glossaryHideTimerRef.current)
+    setActiveGlossary(null)
+    setActiveGlossaryHighlight(null)
+  }, [])
+
+  const handleContentPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'mouse' || !showGlossary || pureText || glossaryMatchesRef.current.length === 0) return
+    const x = event.clientX
+    const y = event.clientY
+    clearTimeout(glossaryHoverTimerRef.current)
+    glossaryHoverTimerRef.current = window.setTimeout(() => {
+      const hit = hitTestGlossary(x, y)
+      if (hit) {
+        clearTimeout(glossaryHideTimerRef.current)
+        setActiveGlossaryHighlight(hit.match.range)
+        setActiveGlossary({
+          entry: hit.match.entry,
+          rect: { left: hit.rect.left, top: hit.rect.top, bottom: hit.rect.bottom, width: hit.rect.width },
+        })
+      } else if (activeGlossary) {
+        clearTimeout(glossaryHideTimerRef.current)
+        glossaryHideTimerRef.current = window.setTimeout(() => {
+          setActiveGlossary(null)
+          setActiveGlossaryHighlight(null)
+        }, 220)
+      }
+    }, 65)
+  }
 
   /** Toggle the in-text comment indicators and remember the choice. */
   const toggleAnnotationMarks = () => {
@@ -1502,9 +1747,10 @@ export default function NuggetDetailPage() {
     clearSearchHighlights()
   }
 
-  // Drop any lingering search/comment highlights when leaving the page.
+  // Drop any lingering search/comment/glossary highlights when leaving the page.
   useEffect(() => clearSearchHighlights, [])
   useEffect(() => clearAnnotationHighlights, [])
+  useEffect(() => clearGlossaryHighlights, [])
 
   // Spinnennetz Stufe 2: switching away from Haupt to another tab closes any
   // open panel/search first — the SAME "transient UI state doesn't survive
@@ -1524,6 +1770,11 @@ export default function NuggetDetailPage() {
     setAddConceptOpen(false)
     setImportOpen(false)
     setSaveTemplateOpen(false)
+    setTocDrawerOpen(false)
+    setAskTarget(null)
+    setGlossaryModalOpen(false)
+    closeGlossaryPopover()
+    clearGlossaryHighlights()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberately only reacts to the tab kind, not the (unmemoized) close functions' identity
   }, [tabs.activeTab.kind])
 
@@ -1667,7 +1918,21 @@ export default function NuggetDetailPage() {
     const anchor = (event.target as HTMLElement).closest('a')
     const href = anchor?.getAttribute('href')
     if (!href) {
-      // Not a link — maybe a tap on a commented passage.
+      // Not a link — check glossary tap first if a glossary term was tapped,
+      // otherwise fall through to annotation tap hit-testing.
+      const sel = document.getSelection()
+      if (!sel || sel.isCollapsed) {
+        const hit = hitTestGlossary(event.clientX, event.clientY)
+        if (hit) {
+          setActiveGlossaryHighlight(hit.match.range)
+          setActiveGlossary({
+            entry: hit.match.entry,
+            rect: { left: hit.rect.left, top: hit.rect.top, bottom: hit.rect.bottom, width: hit.rect.width },
+          })
+          return
+        }
+        if (activeGlossary) closeGlossaryPopover()
+      }
       handleAnnotationTap(event)
       return
     }
@@ -1715,6 +1980,18 @@ export default function NuggetDetailPage() {
   }
 
   const tags = JSON.parse(nugget.tags || '[]') as string[]
+  const dossierMeta = parseDossierMeta(nugget.dossierMeta)
+  const activeHeading = tocHeadings[activeHeadingIdx] ?? tocHeadings[0] ?? null
+  const filteredGlossary = glossaryEntries.filter(entry => {
+    const q = glossaryFilter.trim().toLowerCase()
+    if (!q) return true
+    return (
+      entry.term.toLowerCase().includes(q) ||
+      entry.transliteration.toLowerCase().includes(q) ||
+      entry.meaning.toLowerCase().includes(q) ||
+      entry.context.toLowerCase().includes(q)
+    )
+  })
   // Most-connected concepts first (how many other nuggets share each concept).
   const concepts = [...nugget.concepts].sort(
     (a, b) => b.concept._count.nuggets - a.concept._count.nuggets,
@@ -1854,6 +2131,35 @@ export default function NuggetDetailPage() {
           )}
         </div>
 
+        {/* Compact TOC trigger strip below the 8-icon bar: keeps the 8-icon
+            375px budget untouched while giving iPhone / iPad / collapsed-sidebar
+            readers 1-tap chapter navigation + live scroll-spy orientation. */}
+        {tocHeadings.length >= 2 && (
+          <div className={tocSidebarCollapsed ? 'mt-2' : 'mt-2 dossier-toc-strip-mobile-only'}>
+            <button
+              type="button"
+              onClick={() => setTocDrawerOpen(true)}
+              aria-label="Inhaltsverzeichnis öffnen"
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors"
+              style={{
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                color: 'var(--ink)',
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <ListTree size={13} style={{ color: 'var(--accent)' }} className="flex-shrink-0" />
+                <span className="truncate font-medium">
+                  {activeHeading?.text ?? 'Inhaltsverzeichnis'}
+                </span>
+              </span>
+              <span className="text-[11px] tabular-nums flex-shrink-0" style={{ color: 'var(--muted)' }}>
+                {activeHeadingIdx + 1}/{tocHeadings.length}
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Reading progress — a hairline sitting ON the bar's bottom border, so
             it reads as a property of the bar rather than another widget. */}
         {readProgress !== null && (
@@ -1958,6 +2264,15 @@ export default function NuggetDetailPage() {
                   checked={showAnnotationMarks}
                   disabled={pureText}
                   onChange={toggleAnnotationMarks}
+                />
+              )}
+              {glossaryEntries.length > 0 && (
+                <SettingsToggleTile
+                  icon={<BookMarked size={15} />}
+                  label="Glossar"
+                  checked={showGlossary}
+                  disabled={pureText}
+                  onChange={toggleGlossary}
                 />
               )}
             </div>
@@ -2111,6 +2426,45 @@ export default function NuggetDetailPage() {
               </div>
             )}
 
+            {/* Dossier metadata (personal anchors & corpus scope from YAML frontmatter) */}
+            {dossierMeta && (dossierMeta.personalAnchors?.length || dossierMeta.corpusScope?.length) && (
+              <div className="flex flex-col gap-3">
+                {dossierMeta.personalAnchors && dossierMeta.personalAnchors.length > 0 && (
+                  <div>
+                    <h2 className="text-xs tracking-widest uppercase mb-2 flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
+                      <Anchor size={12} />
+                      Persönliche Anker
+                    </h2>
+                    <ul className="flex flex-col gap-1.5">
+                      {dossierMeta.personalAnchors.map((a, i) => (
+                        <li
+                          key={i}
+                          className="text-xs px-3 py-1.5 rounded-lg"
+                          style={{ background: 'var(--bg)', color: 'var(--ink)' }}
+                        >
+                          {a}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {dossierMeta.corpusScope && dossierMeta.corpusScope.length > 0 && (
+                  <div>
+                    <h2 className="text-xs tracking-widest uppercase mb-1.5" style={{ color: 'var(--muted)' }}>
+                      Corpus-Umfang
+                    </h2>
+                    <ul className="flex flex-col gap-1">
+                      {dossierMeta.corpusScope.map((c, i) => (
+                        <li key={i} className="text-xs" style={{ color: 'var(--muted)' }}>
+                          · {c}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Concepts — sorted by how many nuggets share them. Each entry shows
                 the edge reading (NuggetConcept.note): what THIS nugget says about
                 the concept — the WHY of the link, not just that it exists. */}
@@ -2208,37 +2562,172 @@ export default function NuggetDetailPage() {
       {/* Length read-out above the text — characters · words · paragraphs. */}
       <TextStatsBar stats={countHtml(nugget.contentHtml)} className="pb-3" />
 
-      {/* Content in focus. Keyed by nugget id: same-segment navigation (related
-          links, cross-nugget deeplinks) re-renders this page WITHOUT remounting,
-          but the reader's highlight-save hook seeds its state/baseline only on
-          mount — the key forces a clean remount for the new nugget. */}
+      {/* Automatic chapter navigation (desktop collapsible sidebar + mobile drawer) */}
+      <DossierToc
+        headings={tocHeadings}
+        activeIndex={activeHeadingIdx}
+        meta={dossierMeta}
+        glossaryCount={glossaryEntries.length}
+        sidebarCollapsed={tocSidebarCollapsed}
+        onToggleSidebar={toggleTocSidebar}
+        drawerOpen={tocDrawerOpen}
+        onCloseDrawer={() => setTocDrawerOpen(false)}
+        onSelectHeading={scrollToHeading}
+        onOpenGlossaryList={glossaryEntries.length > 0 ? () => setGlossaryModalOpen(true) : undefined}
+        isOwner={isOwner}
+        onAskHeading={isOwner ? openAskForHeading : undefined}
+      />
+
+      {/* Content in focus + strictly outside-contentRef interactive study overlays.
+          contentRef wraps ONLY NuggetReader so W3C text-quote anchors and
+          MARK_SELECTOR remain 100% unpolluted. */}
       <div
-        ref={contentRef}
-        onClick={handleContentClick}
-        // Verse markers are hidden by default (scroll-style reading); hidden
-        // marking styles map to .mark-hidden-<kind>-<colour> classes (rules in
-        // globals.css). "Nur Text" overrides both: it forces verses-hidden and
-        // blankets ALL marking styles via marks-hidden-all, without touching
-        // the individual settings. The edit view never gets these classes, so
-        // markers and markings stay visible while editing.
+        ref={studyContainerRef}
         className={[
-          showVerses && !pureText ? '' : 'verses-hidden',
-          pureText ? 'marks-hidden-all' : '',
-          ...hiddenMarks.map(k => `mark-hidden-${k.replace(':', '-')}`),
-        ].filter(Boolean).join(' ') || undefined}
+          'relative',
+          !pureText ? 'dossier-study-mode' : '',
+          isOwner && !pureText ? 'dossier-study-owner' : '',
+        ].filter(Boolean).join(' ')}
       >
-        <NuggetReader
-          key={nugget.id}
-          id={nugget.id}
-          contentHtml={nugget.contentHtml}
-          markScheme={scheme}
-          onComment={isOwner ? addAnnotation : undefined}
-          onCopyInternalLink={() => copySelectionLink('internal')}
-          onCopyExternalLink={() => copySelectionLink('external')}
-          linkCopiedKind={selectionLinkCopied}
-          onNearby={triggerNearbySearch}
+        <div
+          ref={contentRef}
+          onClick={handleContentClick}
+          onPointerMove={handleContentPointerMove}
+          // Verse markers are hidden by default (scroll-style reading); hidden
+          // marking styles map to .mark-hidden-<kind>-<colour> classes (rules in
+          // globals.css). "Nur Text" overrides both: it forces verses-hidden and
+          // blankets ALL marking styles via marks-hidden-all, without touching
+          // the individual settings. The edit view never gets these classes, so
+          // markers and markings stay visible while editing.
+          className={[
+            showVerses && !pureText ? '' : 'verses-hidden',
+            pureText ? 'marks-hidden-all' : '',
+            ...hiddenMarks.map(k => `mark-hidden-${k.replace(':', '-')}`),
+          ].filter(Boolean).join(' ') || undefined}
+        >
+          <NuggetReader
+            key={nugget.id}
+            id={nugget.id}
+            contentHtml={nugget.contentHtml}
+            markScheme={scheme}
+            onComment={isOwner ? addAnnotation : undefined}
+            onCopyInternalLink={() => copySelectionLink('internal')}
+            onCopyExternalLink={() => copySelectionLink('external')}
+            linkCopiedKind={selectionLinkCopied}
+            onNearby={triggerNearbySearch}
+          />
+        </div>
+
+        <DossierStudyOverlays
+          containerRef={studyContainerRef}
+          contentRef={contentRef}
+          layoutTick={annotationResolveTick}
+          isOwner={isOwner}
+          pureText={pureText}
+          onAskSection={openAskForHeading}
+          activeGlossary={activeGlossary}
+          onCloseGlossary={closeGlossaryPopover}
+          onPopoverPointerEnter={() => clearTimeout(glossaryHideTimerRef.current)}
+          onPopoverPointerLeave={() => {
+            clearTimeout(glossaryHideTimerRef.current)
+            glossaryHideTimerRef.current = window.setTimeout(closeGlossaryPopover, 180)
+          }}
         />
       </div>
+
+      {/* Contextual per-section AI study dialog ("Nachfragen zu diesem Abschnitt") */}
+      {isOwner && askTarget && (
+        <SectionAskSheet
+          key={askTarget.heading}
+          nuggetId={nugget.id}
+          target={askTarget}
+          onClose={() => setAskTarget(null)}
+          onPinAsAnnotation={pinAiAnswerAsAnnotation}
+          onOpenPinnedAnnotation={annotationId => {
+            setAskTarget(null)
+            setActiveAnnotationId(annotationId)
+            setAnnotationsOpen(true)
+            jumpToAnnotation(annotationId)
+          }}
+        />
+      )}
+
+      {/* Full glossary quick-browse modal (opened from TOC sidebar/drawer) */}
+      {glossaryModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          style={{ background: 'rgba(28,28,30,0.4)' }}
+          onClick={() => setGlossaryModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl overflow-hidden flex flex-col"
+            style={{ background: 'var(--surface)', maxHeight: '80vh', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div
+              className="flex items-center justify-between gap-2 px-4 py-3 flex-shrink-0"
+              style={{ borderBottom: '1px solid var(--border)' }}
+            >
+              <h2 className="text-sm font-medium inline-flex items-center gap-2" style={{ color: 'var(--ink)' }}>
+                <BookMarked size={15} style={{ color: 'var(--glossary-underline)' }} />
+                Griechisch-Glossar ({glossaryEntries.length})
+              </h2>
+              <button onClick={() => setGlossaryModalOpen(false)} aria-label="Schließen" style={{ color: 'var(--muted)' }}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="px-4 py-2.5 flex-shrink-0" style={{ borderBottom: '1px solid var(--border)' }}>
+              <input
+                autoFocus
+                type="search"
+                value={glossaryFilter}
+                onChange={e => setGlossaryFilter(e.target.value)}
+                placeholder="Begriff, Transliteration oder Bedeutung filtern…"
+                className="w-full text-sm px-3 py-1.5 rounded-lg outline-none"
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+              />
+            </div>
+            <div className="overflow-y-auto px-4 py-3 flex flex-col gap-2" style={{ overscrollBehavior: 'contain' }}>
+              {filteredGlossary.length === 0 ? (
+                <p className="text-sm text-center py-6" style={{ color: 'var(--muted)' }}>
+                  Kein passender Glossar-Eintrag.
+                </p>
+              ) : (
+                filteredGlossary.map(entry => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl px-3.5 py-2.5 flex flex-col gap-1"
+                    style={{
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border)',
+                      fontFamily: "var(--font-greek), -apple-system, BlinkMacSystemFont, system-ui, var(--font-dm-sans), sans-serif",
+                    }}
+                  >
+                    <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                      <span className="text-base font-semibold" style={{ color: 'var(--ink)' }}>
+                        {entry.term}
+                      </span>
+                      {entry.transliteration && (
+                        <span className="text-xs italic" style={{ color: 'var(--quote-label)' }}>
+                          {entry.transliteration}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--ink)' }}>
+                      {entry.meaning}
+                    </p>
+                    {entry.context && (
+                      <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        {entry.context}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating jump-to-end / jump-back button (keyed like the reader so a
           same-segment hop to another nugget resets any pending return jump). */}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { normalizeToHtml, htmlToMarkdown, htmlToPlain, fallbackTitle } from '@/lib/content'
+import { parseMarkdownFrontmatter, sanitizeDossierMeta } from '@/lib/dossierMeta'
 import { extractAndLinkConcepts } from '@/lib/concepts'
 import { reindexNugget } from '@/lib/knowledgeUnits'
 
@@ -54,31 +55,55 @@ export async function GET(req: NextRequest) {
 // POST /api/nuggets
 export async function POST(req: NextRequest) {
   const body = await req.json()
-  const { content, contentMarkdown, contentHtml: contentHtmlInput, title, sourceUrl, sourceLabel, aiChatUrl, tags, domainId, reviseContent, aiHint, analyze } = body
+  const {
+    content, contentMarkdown, contentHtml: contentHtmlInput,
+    title, sourceUrl, sourceLabel, aiChatUrl, tags, domainId,
+    reviseContent, aiHint, analyze, dossierMeta: dossierMetaInput,
+  } = body
 
   // Canonical content is HTML. Accept HTML (Tiptap) or Markdown/plain (legacy/quick-add);
-  // normalizeToHtml passes HTML through and renders Markdown.
+  // normalizeToHtml passes HTML through and renders Markdown (stripping YAML frontmatter).
   const rawContent = contentHtmlInput ?? contentMarkdown ?? content
   if (!rawContent?.trim()) {
     return NextResponse.json({ error: 'content required' }, { status: 400 })
   }
 
-  const contentHtml     = normalizeToHtml(rawContent)
+  // If raw Markdown arrives with YAML frontmatter (e.g. direct API call or
+  // un-converted paste), extract title/tags/dossierMeta automatically while
+  // letting explicit request fields take precedence.
+  const frontmatter = typeof rawContent === 'string' && !contentHtmlInput
+    ? parseMarkdownFrontmatter(rawContent)
+    : null
+
+  const resolvedTitle =
+    (typeof title === 'string' && title.trim())
+      ? title.trim()
+      : (frontmatter?.title ?? '')
+  const explicitTags = Array.isArray(tags)
+    ? tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map(t => t.trim())
+    : []
+  const resolvedTags = explicitTags.length > 0 ? explicitTags : (frontmatter?.tags ?? [])
+  const resolvedDossierMeta =
+    sanitizeDossierMeta(dossierMetaInput) ?? frontmatter?.meta ?? null
+
+  const contentForHtml = frontmatter?.hasFrontmatter ? frontmatter.body : rawContent
+  const contentHtml     = normalizeToHtml(contentForHtml)
   const derivedMarkdown = htmlToMarkdown(contentHtml)
   const contentPlain    = htmlToPlain(contentHtml)
 
-  // A caller-provided title (e.g. Bible import) is kept: the concept extractor
-  // only sets its AI title when the nugget's title is still empty.
+  // A caller-provided title (e.g. Bible or dossier import) is kept: the concept
+  // extractor only sets its AI title when the nugget's title is still empty.
   const nugget = await prisma.nugget.create({
     data: {
-      title: typeof title === 'string' ? title.trim() : '',
+      title: resolvedTitle,
       contentMarkdown: derivedMarkdown,
       contentHtml,
       contentPlain,
       sourceUrl:   sourceUrl   || null,
       sourceLabel: sourceLabel || null,
       aiChatUrl:   aiChatUrl   || null,
-      tags:        JSON.stringify(tags ?? []),
+      tags:        JSON.stringify(resolvedTags),
+      dossierMeta: resolvedDossierMeta ? JSON.stringify(resolvedDossierMeta) : null,
       domainId:    domainId    || null,
       // No reviews:{create:{}} anymore — the SM-2 repetition feature was
       // removed from the app; new nuggets get no review row.

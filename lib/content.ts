@@ -1,6 +1,7 @@
 import { marked } from 'marked'
 import TurndownService from 'turndown'
 import { tables as turndownTables } from 'turndown-plugin-gfm'
+import { stripMarkdownFrontmatter } from './dossierMeta'
 
 // Turndown's Node type (HTMLElement, via domino server-side) has isBlock/
 // isBlank attached at runtime; neither is in the DOM lib types.
@@ -92,13 +93,42 @@ function collapseTableRowBlankLines(markdown: string): string {
   return markdown.replace(/(\|[ \t]*)\r?\n(?:[ \t]*\r?\n)+(?=[ \t]*\|)/g, '$1\n')
 }
 
+/**
+ * Dossier Bible/Greek quotes follow the convention:
+ *   > <Greek verse> (Ref)
+ *   > *wörtlich:* „…“
+ *   > *sinngemäß:* „…“
+ * Standard CommonMark collapses consecutive lines inside one blockquote into a
+ * single `<p>`, fusing the Greek text and both translations onto one line.
+ * Inserting a blank quoted line (`>`) before `*wörtlich:*` / `*sinngemäß:*`
+ * turns each layer into its own semantic `<p>` inside `<blockquote>`, which
+ * round-trips cleanly through Tiptap, htmlToMarkdown, and print/PDF and lets
+ * CSS style the Greek original separately from the German translation labels.
+ */
+function splitTranslationQuoteLines(markdown: string): string {
+  return markdown.replace(
+    /^([ \t]*>[ \t]*\S[^\r\n]*)\r?\n([ \t]*>[ \t]*(?:\*(?:wörtlich|sinngemäß|grammatik|übersetzung):\*|\*\*(?:wörtlich|sinngemäß|grammatik|übersetzung):\*\*))/gim,
+    (_m, prevLine: string, nextLine: string) => {
+      const prefix = /^([ \t]*>)/.exec(nextLine)?.[1] ?? '>'
+      return `${prevLine}\n${prefix}\n${nextLine}`
+    },
+  )
+}
+
 export function normalizeToHtml(input: string): string {
-  const trimmed = input.trim()
+  const withoutFrontmatter = stripMarkdownFrontmatter(input)
+  const trimmed = withoutFrontmatter.trim()
   const looksLikeHtml = /^<[a-z][\s\S]*>/i.test(trimmed)
+
+  const prepared = looksLikeHtml
+    ? trimmed
+    : splitTranslationQuoteLines(
+        splitTranslationQuoteLines(collapseTableRowBlankLines(trimmed)),
+      )
 
   const html = looksLikeHtml
     ? trimmed
-    : marked(collapseTableRowBlankLines(trimmed)) as string
+    : marked(prepared) as string
 
   return sanitizeHtml(html)
 }
