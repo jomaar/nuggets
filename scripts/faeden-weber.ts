@@ -114,7 +114,7 @@ function parseJsonArrayFromText<T>(raw: string): T[] {
 const WEAVE_SYSTEM_PROMPT = `Du bist der „Fäden-Weber“ für das persönliche Wissensnetz des Nutzers.
 Du erhältst eine kompakte Liste aktueller Nuggets (mit IDs, Titeln, Ankern und Textauszügen) sowie existierender Konzepte (mit IDs, Namen und Beschreibungen).
 
-Aufgabe: Finde bis zu 3 ECHTE, substanzielle neue Verknüpfungen, Brücken oder Spannungen über mehrere Nuggets hinweg (keine trivialen Wiederholungen; wenn es nichts Substanzvolles gibt, gib \`[]\` zurück).
+Aufgabe: Finde 1 bis 2 ECHTE, substanzielle neue Verknüpfungen, Brücken oder Spannungen über die Nuggets hinweg (keine trivialen Wiederholungen; wenn es nichts Substanzvolles gibt, gib \`[]\` zurück). Halte deine internen Überlegungen kurz und fokussiert.
 
 Gib AUSSCHLIESSLICH ein JSON-Array im folgenden Format zurück (kein Text davor oder danach):
 [
@@ -235,18 +235,30 @@ async function weaveThreads(feed: WorkerFeedResponse, dry: boolean): Promise<voi
   const nuggetById = new Map(feed.recentNuggets.map(n => [n.id, n]))
   const conceptById = new Map(feed.concepts.map(c => [c.id, c]))
 
-  const compactNuggets = feed.recentNuggets.slice(0, 12).map(n => ({
+  const compactNuggets = feed.recentNuggets.slice(0, 5).map(n => ({
     id: n.id,
     title: n.title,
-    tags: n.tags,
-    personalAnchors: n.personalAnchors,
+    tags: n.tags.slice(0, 6),
+    personalAnchors: n.personalAnchors.slice(0, 4),
     linkedConceptIds: n.linkedConceptIds,
-    excerpt: n.excerpt.slice(0, 500),
+    excerpt: n.excerpt.slice(0, 260),
   }))
-  const compactConcepts = feed.concepts.slice(0, 80).map(c => ({
+
+  // Prefer concepts whose label matches words in these nuggets, plus a few top
+  // general concepts — keeps local reasoning models fast and focused (~25 nodes).
+  const nuggetTextBag = compactNuggets
+    .map(n => `${n.title} ${n.tags.join(' ')} ${n.personalAnchors.join(' ')} ${n.excerpt}`)
+    .join(' ')
+    .toLowerCase()
+  const sortedConcepts = [...feed.concepts].sort((a, b) => {
+    const aHit = a.primaryLabel.length >= 4 && nuggetTextBag.includes(a.primaryLabel.toLowerCase()) ? 1 : 0
+    const bHit = b.primaryLabel.length >= 4 && nuggetTextBag.includes(b.primaryLabel.toLowerCase()) ? 1 : 0
+    return bHit - aHit
+  })
+  const compactConcepts = sortedConcepts.slice(0, 25).map(c => ({
     id: c.id,
     label: c.primaryLabel,
-    description: c.description.slice(0, 180),
+    description: c.description.slice(0, 100),
   }))
 
   console.log(`[faeden-weber] weaving across ${compactNuggets.length} nuggets and ${compactConcepts.length} concepts...`)
@@ -263,8 +275,12 @@ async function weaveThreads(feed: WorkerFeedResponse, dry: boolean): Promise<voi
         content: `Nuggets:\n${JSON.stringify(compactNuggets, null, 2)}\n\nKonzepte:\n${JSON.stringify(compactConcepts, null, 2)}`,
       },
     ],
-    maxTokens: 2000,
+    // Disable unbounded thinking for structured JSON weaving on local reasoning models
+    // (qwen/qwen3.8-27b responds cleanly in seconds with reasoning_effort="none").
+    maxTokens: 2500,
     temperature: 0.3,
+    timeoutMs: 120_000,
+    reasoningEffort: 'none',
   })
 
   const proposals = parseJsonArrayFromText<WeaveProposal>(reply.text)

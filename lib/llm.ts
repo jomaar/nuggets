@@ -31,6 +31,10 @@ export interface LlmChatRequest {
   messages: LlmMessage[]
   maxTokens?: number
   temperature?: number
+  /** Optional per-call timeout override (ms) for slower local batch jobs (e.g. Fäden-Weber). */
+  timeoutMs?: number
+  /** Optional reasoning effort for local LM Studio reasoning models (e.g. qwen3.8-27b). */
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
 }
 
 export interface LlmChatResponse {
@@ -110,7 +114,7 @@ async function callLocal(req: LlmChatRequest): Promise<LlmChatResponse> {
   if (!model) throw new Error('Lokales LLM (LM Studio) ist derzeit nicht erreichbar oder hat kein Modell geladen.')
 
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), LOCAL_CHAT_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), req.timeoutMs ?? LOCAL_CHAT_TIMEOUT_MS)
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
@@ -126,6 +130,9 @@ async function callLocal(req: LlmChatRequest): Promise<LlmChatResponse> {
         ],
         max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
         temperature: req.temperature ?? DEFAULT_TEMPERATURE,
+        // Cap unbounded reasoning on local thinking models (e.g. qwen/qwen3.8-27b)
+        // so interactive Q&A stays snappy and batch JSON jobs never exhaust max_tokens.
+        reasoning_effort: req.reasoningEffort ?? 'low',
       }),
       signal: controller.signal,
     })
@@ -135,13 +142,19 @@ async function callLocal(req: LlmChatRequest): Promise<LlmChatResponse> {
     }
 
     const json = (await res.json()) as {
-      choices?: { message?: { content?: string } }[]
+      choices?: { message?: { content?: string; reasoning_content?: string }; finish_reason?: string }[]
       model?: string
       usage?: { prompt_tokens?: number; completion_tokens?: number }
     }
-    const rawText = json.choices?.[0]?.message?.content ?? ''
+    const choice = json.choices?.[0]
+    const rawText = choice?.message?.content ?? ''
     const text = stripReasoningBlocks(rawText)
-    if (!text) throw new Error('Lokales LLM lieferte eine leere Antwort.')
+    if (!text) {
+      if (choice?.finish_reason === 'length' && choice?.message?.reasoning_content) {
+        throw new Error('Lokales LLM hat sein Token-Budget komplett im Reasoning verbraucht (maxTokens erhöhen oder Prompt kürzen).')
+      }
+      throw new Error('Lokales LLM lieferte eine leere Antwort.')
+    }
 
     return {
       text,
