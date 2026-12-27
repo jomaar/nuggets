@@ -24,7 +24,7 @@
  *   LLM_LOCAL_MODEL    Optional pinned model id (default: auto-detect currently loaded model)
  */
 import 'dotenv/config'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve, basename } from 'node:path'
 import { generateLlmReply, getLlmStatus } from '../lib/llm'
 import { distillRawToDossier, type InboxItemView } from '../lib/inbox'
@@ -65,6 +65,7 @@ interface WeaveProposal {
 
 const BASE_URL = (process.env.NUGGETS_BASE_URL?.trim() || 'http://127.0.0.1:3000').replace(/\/+$/, '')
 const WORKER_TOKEN = process.env.WORKER_API_TOKEN?.trim() || ''
+const WEAVE_STAMP_PATH = '/tmp/nuggets-faeden-last-weave.txt'
 
 // Force local LM Studio by default inside the Mac worker so batch runs stay free.
 if (!process.env.LLM_PROVIDER) {
@@ -226,10 +227,22 @@ async function processQueue(feed: WorkerFeedResponse, dry: boolean): Promise<voi
   }
 }
 
-async function weaveThreads(feed: WorkerFeedResponse, dry: boolean): Promise<void> {
+async function weaveThreads(feed: WorkerFeedResponse, dry: boolean, forceWeave: boolean): Promise<void> {
   if (feed.recentNuggets.length < 2 || feed.concepts.length === 0) {
     console.log('[faeden-weber] not enough nuggets/concepts to weave threads.')
     return
+  }
+
+  // Skip re-weaving when no nugget has changed since the last successful weave
+  // run — avoids duplicate inbox proposals every 15 min AND keeps the Mac's
+  // single GPU slot free for interactive /brain and /api/ask calls.
+  const latestStamp = feed.recentNuggets[0]?.updatedAt ?? ''
+  if (!forceWeave && !dry && latestStamp && existsSync(WEAVE_STAMP_PATH)) {
+    const prevStamp = readFileSync(WEAVE_STAMP_PATH, 'utf8').trim()
+    if (prevStamp === latestStamp) {
+      console.log('[faeden-weber] no nuggets changed since last weave — skipping (pass --force-weave to override).')
+      return
+    }
   }
 
   const nuggetById = new Map(feed.recentNuggets.map(n => [n.id, n]))
@@ -337,12 +350,16 @@ async function weaveThreads(feed: WorkerFeedResponse, dry: boolean): Promise<voi
   }
 
   console.log(`[faeden-weber] submitted ${submitted} weave proposal(s) via ${modelLabel}.`)
+  if (latestStamp) {
+    try { writeFileSync(WEAVE_STAMP_PATH, latestStamp, 'utf8') } catch { /* ignore */ }
+  }
 }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const dry = args.includes('--dry')
-  const doWeave = args.includes('--weave')
+  const forceWeave = args.includes('--force-weave')
+  const doWeave = args.includes('--weave') || forceWeave
   const rawArg = args.find(a => a.startsWith('--raw='))?.slice('--raw='.length)
 
   const status = await getLlmStatus()
@@ -362,7 +379,7 @@ async function main(): Promise<void> {
   const feed = await apiJson<WorkerFeedResponse>('/api/worker/feed?limit=20')
   await processQueue(feed, dry)
   if (doWeave) {
-    await weaveThreads(feed, dry)
+    await weaveThreads(feed, dry, forceWeave)
   }
 }
 

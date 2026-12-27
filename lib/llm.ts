@@ -51,7 +51,9 @@ export interface LlmChatResponse {
 const DEFAULT_MAX_TOKENS = 4096
 const DEFAULT_TEMPERATURE = 0.35
 const LOCAL_PROBE_TIMEOUT_MS = 2000
-const LOCAL_CHAT_TIMEOUT_MS = 90_000
+// Interactive local calls fail over to Cloud before nginx's proxy_read_timeout
+// can turn a stalled local GPU into a 504; batch workers pass a larger timeoutMs.
+const LOCAL_CHAT_TIMEOUT_MS = 55_000
 const GEMINI_TIMEOUT_MS = 45_000
 const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash'
 
@@ -130,9 +132,13 @@ async function callLocal(req: LlmChatRequest): Promise<LlmChatResponse> {
         ],
         max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
         temperature: req.temperature ?? DEFAULT_TEMPERATURE,
-        // Cap unbounded reasoning on local thinking models (e.g. qwen/qwen3.8-27b)
-        // so interactive Q&A stays snappy and batch JSON jobs never exhaust max_tokens.
-        reasoning_effort: req.reasoningEffort ?? 'low',
+        // Default to 'none' on local thinking models (e.g. qwen/qwen3.8-27b):
+        // even 'low' burns ~1,000 reasoning_tokens (~60s) before emitting the
+        // first answer token, which triggers nginx 504 on interactive /brain
+        // and /api/ask calls. Override via LLM_LOCAL_REASONING_EFFORT if desired.
+        reasoning_effort:
+          req.reasoningEffort ??
+          ((process.env.LLM_LOCAL_REASONING_EFFORT?.trim() as 'none' | 'low' | 'medium' | 'high') || 'none'),
       }),
       signal: controller.signal,
     })
