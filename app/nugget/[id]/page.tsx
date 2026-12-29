@@ -12,6 +12,7 @@ import ScrollJumpButton from '@/components/ScrollJumpButton'
 import NuggetSettingsSheet from '@/components/NuggetSettingsSheet'
 import NuggetInfoSheet, { type InfoNuggetConceptEntry } from '@/components/NuggetInfoSheet'
 import NuggetGlossaryModal from '@/components/NuggetGlossaryModal'
+import NuggetMarksSheet, { type DocumentMarkEntry } from '@/components/NuggetMarksSheet'
 import { useSpeech } from '@/components/useSpeech'
 import { useSelectionRange } from '@/components/useSelectionRange'
 import { useNearbySourceHighlight } from '@/components/useNearbySourceHighlight'
@@ -25,9 +26,7 @@ import {
 } from '@/lib/textQuoteAnchor'
 import { recordRecentNugget, removeRecentNugget, updateRecentScroll, getRecentScroll, SCROLL_RESTORE_KEY } from '@/lib/recentNuggets'
 import {
-  HIGHLIGHT_PALETTE, UNDERLINE_PALETTE, MARK_LABEL_MAX,
-  markColorVar, markKey, markLabel, hasMarkLabel, parseMarkScheme,
-  markDimension, markGloss,
+  MARK_LABEL_MAX, markKey, parseMarkScheme,
   type MarkKind, type MarkScheme,
 } from '@/lib/marking'
 import type { MarkTemplateView } from '@/lib/markTemplates'
@@ -41,68 +40,7 @@ import { parseDossierMeta } from '@/lib/dossierMeta'
 import { extractGlossaryFromElement, findGlossaryMatches, mergeGlobalGlossaryEntries, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
 import { findBibleRefMatches, findFirstConceptMatches, type BibleRefMatch, type ConceptLinkMatch } from '@/lib/inlineOverlays'
 import type { ReadingOverlaysPayload } from '@/lib/globalOverlays'
-import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, BookOpen, Save, Type, ListTree } from 'lucide-react'
-
-/**
- * A scheme the legend can adopt: either a curated template or another nugget's
- * scheme. `templateId` is set only for the former — it is what the popup header
- * shows and what unlocks the template's long-form glossary.
- */
-interface ImportSource {
-  id: string
-  title: string
-  scheme: MarkScheme
-  templateId: string | null
-  description?: string
-}
-
-/**
- * One pickable scheme in the import dialog — a curated template or another
- * nugget. Shared so both sections look identical; the only visible difference
- * is the optional description line a template carries.
- */
-function SchemeSourceCard({ source, onPick }: { source: ImportSource; onPick: () => void }) {
-  return (
-    <button
-      onClick={onPick}
-      className="text-left px-3 py-2.5 rounded-lg flex flex-col gap-1.5 transition-all active:scale-[0.99]"
-      style={{ background: 'var(--warm)' }}
-    >
-      <span className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
-        {source.title}
-      </span>
-      {source.description && (
-        <span className="text-xs" style={{ color: 'var(--muted)' }}>{source.description}</span>
-      )}
-      {/* Mini preview: every named colour as swatch + name. */}
-      <span className="flex flex-wrap gap-x-3 gap-y-1">
-        {Object.entries(source.scheme).map(([key, label]) => {
-          const [kind, color] = key.split(':') as [MarkKind, string]
-          return (
-            <span key={key} className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
-              <span
-                className="flex-shrink-0"
-                style={kind === 'hl'
-                  ? {
-                      width: 12, height: 12, borderRadius: '50%',
-                      background: markColorVar('hl', color),
-                      border: '1px solid var(--swatch-border)',
-                    }
-                  : {
-                      width: 12, height: 12, borderRadius: 4,
-                      background: 'var(--surface)',
-                      border: '1px solid var(--swatch-border)',
-                      boxShadow: `inset 0 -3px 0 ${markColorVar('ul', color)}`,
-                    }}
-              />
-              {label}
-            </span>
-          )
-        })}
-      </span>
-    </button>
-  )
-}
+import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Pencil, ArrowLeft, MessageSquareText, Settings, Type, ListTree } from 'lucide-react'
 
 interface Domain {
   id: string
@@ -144,13 +82,6 @@ interface RelatedNugget {
  * everywhere (querySelectorAll returns document order regardless of tag).
  */
 const MARK_SELECTOR = 'mark, u[data-color]'
-
-interface DocumentMarkEntry {
-  text: string
-  color: string
-  kind: MarkKind
-  markIndex: number
-}
 
 /**
  * Collect reader markings (highlights + coloured underlines) from a rendered
@@ -598,25 +529,10 @@ export default function NuggetDetailPage() {
   // Per-nugget colour meanings (legend), parsed from nugget.markScheme and kept
   // as live state so legend edits reflect immediately in swatches + popup rows.
   const [scheme, setScheme]           = useState<MarkScheme>({})
-  // Scheme import ("Schema übernehmen von …"): dialog open, candidate nuggets
-  // (null = loading), and the picked source while the replace/merge question shows.
-  // A source is either a curated MarkTemplate or another nugget — both funnel
-  // through the same pick/replace/merge path, so `templateId` rides along and is
-  // simply null for a nugget source.
-  const [importOpen, setImportOpen]       = useState(false)
-  const [importSources, setImportSources] = useState<ImportSource[] | null>(null)
-  const [importSource, setImportSource]   = useState<ImportSource | null>(null)
-  // Curated templates (null = not loaded yet). Also resolves the header pill and
-  // the glossary texts, so it is fetched on mount, not only when the dialog opens.
+  // Curated templates (null = not loaded yet). Loaded on mount so the
+  // Markierungen sheet's header pill and glossary texts are ready immediately.
   const [templates, setTemplates]         = useState<MarkTemplateView[] | null>(null)
   const [templateId, setTemplateId]       = useState<string | null>(null)
-  // Glossary panel inside the legend: shows each row's long-form meaning while
-  // the colour system is still being learned. Pure display state.
-  const [glossaryOpen, setGlossaryOpen]   = useState(false)
-  // "Als Vorlage speichern": name prompt open + in-flight/error feedback.
-  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
-  const [templateName, setTemplateName]   = useState('')
-  const [templateError, setTemplateError] = useState('')
   // On-demand concept analysis (Sammelmodus nuggets + re-analysis after edits).
   const [analyzing, setAnalyzing]               = useState(false)
   const [analyzeError, setAnalyzeError]         = useState('')
@@ -1219,16 +1135,13 @@ export default function NuggetDetailPage() {
     }
   }, [nugget])
 
-  // Templates back the header pill and the glossary texts, not just the picker
-  // dialog — so they load once on mount rather than on first dialog open.
+  // Templates back the Markierungen sheet's header pill and glossary texts.
   useEffect(() => {
     fetch('/api/mark-templates')
       .then(r => (r.ok ? r.json() : []))
       .then(setTemplates)
       .catch(() => setTemplates([]))
   }, [])
-
-  const activeTemplate = templates?.find(t => t.id === templateId) ?? null
 
   /**
    * Rename a (style, colour) combination in the legend: update the live scheme
@@ -1251,39 +1164,11 @@ export default function NuggetDetailPage() {
   }
 
   /**
-   * Open the scheme-import dialog and (re)load the candidates: every other
-   * nugget with at least one named colour (list GET ships markScheme). Curated
-   * templates are rendered from `templates` state and listed above these.
-   */
-  const openImport = () => {
-    setImportOpen(true)
-    setImportSource(null)
-    setImportSources(null)
-    fetch('/api/nuggets')
-      .then(r => (r.ok ? r.json() : []))
-      .then((rows: { id: string; title: string; markScheme?: string }[]) =>
-        setImportSources(rows
-          .map(r => ({ id: r.id, title: r.title, scheme: parseMarkScheme(r.markScheme), templateId: null }))
-          .filter(r => r.id !== id && Object.keys(r.scheme).length > 0)))
-      .catch(() => setImportSources([]))
-  }
-
-  /**
-   * A source was picked (template or nugget). With no local names the import is
-   * unambiguous (plain copy); otherwise hold the source and ask replace vs. merge.
-   */
-  const pickImportSource = (source: ImportSource) => {
-    if (Object.keys(scheme).length === 0) applyImport(source.scheme, source.templateId)
-    else setImportSource(source)
-  }
-
-  /**
    * Persist an imported scheme — metadata copy only, contentHtml untouched.
    * `nextTemplateId` records which template the labels came from (null for a
-   * nugget source), which is what the popup header and glossary key off.
+   * nugget source), which is what the sheet header and glossary key off.
    */
   const applyImport = async (next: MarkScheme, nextTemplateId: string | null) => {
-    setImportOpen(false)
     setScheme(next)
     setTemplateId(nextTemplateId)
     await fetch(`/api/nuggets/${id}`, {
@@ -1293,31 +1178,15 @@ export default function NuggetDetailPage() {
     })
   }
 
-  /** Save this nugget's current legend as a new reusable template. */
-  const saveAsTemplate = async () => {
-    const name = templateName.trim()
-    if (!name) return
-    setTemplateError('')
-    const res = await fetch('/api/mark-templates', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, scheme }),
-    })
-    if (!res.ok) {
-      setTemplateError(res.status === 409 ? 'Dieser Name ist schon vergeben.' : 'Speichern fehlgeschlagen.')
-      return
-    }
-    const created: MarkTemplateView = await res.json()
+  /** Record a newly saved reusable template and link this nugget to it. */
+  const handleTemplateCreated = async (created: MarkTemplateView) => {
     setTemplates(prev => [...(prev ?? []), created])
-    // Link the nugget to the template it just defined, so the header names it.
     setTemplateId(created.id)
     await fetch(`/api/nuggets/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ markTemplateId: created.id }),
     })
-    setSaveTemplateOpen(false)
-    setTemplateName('')
   }
 
   /**
@@ -1836,8 +1705,6 @@ export default function NuggetDetailPage() {
     setMarksOpen(false)
     setInfoOpen(false)
     setViewOpen(false)
-    setImportOpen(false)
-    setSaveTemplateOpen(false)
     setTocDrawerOpen(false)
     setAskTarget(null)
     setGlossaryModalOpen(false)
@@ -2086,21 +1953,6 @@ export default function NuggetDetailPage() {
   )
   // Bible imports carry <sup data-verse> atoms — only they get the verse toggle.
   const hasVerses = nugget.contentHtml.includes('data-verse=')
-
-  // Legend rows: every (style, colour) that occurs in the document or carries a
-  // custom name — grouped by colour PAIR (highlight then its matching underline
-  // for each hue, not all highlights then all underlines), since the two
-  // palettes share the same 6 names in the same order (marks is filled by openMarks).
-  const legendRows = HIGHLIGHT_PALETTE.flatMap((hl, i) => [
-    { kind: 'hl' as MarkKind, ...hl },
-    { kind: 'ul' as MarkKind, ...UNDERLINE_PALETTE[i] },
-  ]).filter(r =>
-    marks.some(m => m.kind === r.kind && m.color === r.name) ||
-    hasMarkLabel(scheme, r.kind, r.name),
-  )
-  // Master eye state: every legend row's marking style is currently hidden.
-  const allLegendHidden = legendRows.length > 0 &&
-    legendRows.every(r => hiddenMarks.includes(markKey(r.kind, r.name)))
 
   // Sheet order: resolved anchors in document order, orphans behind them, plus
   // any comment so fresh the resolve effect hasn't caught up yet, at the end.
@@ -2595,414 +2447,27 @@ export default function NuggetDetailPage() {
         </section>
       )}
 
-      {/* Highlights popup — lists every mark in reading order; tap a row to jump
-          to it (closes the popup), or dismiss via × / backdrop. */}
-      {marksOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'rgba(28,28,30,0.4)' }}
-          onClick={() => setMarksOpen(false)}
-        >
-          <div
-            className="w-full max-w-xl rounded-2xl overflow-hidden flex flex-col"
-            style={{ background: 'var(--surface)', maxHeight: '80vh', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div
-              className="flex items-center justify-between px-4 py-3 flex-shrink-0"
-              style={{ borderBottom: '1px solid var(--border)' }}
-            >
-              <h2 className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
-                Markierungen
-              </h2>
-              <button onClick={() => setMarksOpen(false)} aria-label="Schließen" style={{ color: 'var(--muted)' }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div
-              className="overflow-y-auto px-3 py-3 flex flex-col gap-2"
-              style={{ overscrollBehavior: 'contain' }}
-            >
-              {/* Legend — name what each used (style, colour) means in THIS
-                  nugget. Inputs are uncontrolled (committed on blur/Enter);
-                  the popup remounts them fresh each time it opens. */}
-              {(legendRows.length > 0 || isOwner) && (
-                <div className="flex flex-col gap-1.5 pb-2 mb-1" style={{ borderBottom: '1px solid var(--border)' }}>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs tracking-widest uppercase flex-shrink-0" style={{ color: 'var(--muted)' }}>
-                      Legende
-                    </h3>
-                    {/* Which template these labels came from — the colour system
-                        is only learnable if the reader can see which one is in
-                        force. Blank when the scheme is hand-made. */}
-                    <span
-                      className="text-xs px-2 py-0.5 rounded-full flex-1 min-w-0 truncate"
-                      style={activeTemplate
-                        ? { color: 'var(--accent)', background: 'var(--warm)' }
-                        : { color: 'var(--muted)' }}
-                      title={activeTemplate?.description || undefined}
-                    >
-                      {activeTemplate ? activeTemplate.name : 'Keine Vorlage'}
-                    </span>
-                    {/* Glossary — expands every legend row with its dimension and
-                        long-form meaning. Any reader; it is a reading aid. */}
-                    <button
-                      onClick={() => setGlossaryOpen(o => !o)}
-                      aria-pressed={glossaryOpen}
-                      aria-label="Bedeutungen erklären"
-                      title={glossaryOpen ? 'Erklärungen ausblenden' : 'Was bedeuten die Farben?'}
-                      className="flex items-center justify-center p-1.5 rounded-lg flex-shrink-0"
-                      style={glossaryOpen
-                        ? { color: 'var(--surface)', background: 'var(--accent)' }
-                        : { color: 'var(--muted)', border: '1px solid var(--border)' }}
-                    >
-                      <BookOpen size={15} />
-                    </button>
-                    {/* Master visibility toggle — hide/show ALL marking styles
-                        at once (viewing preference, available to any reader).
-                        Disabled while "Nur Text" hides everything anyway. */}
-                    {legendRows.length > 0 && (
-                      <button
-                        onClick={() => setAllMarksHidden(
-                          !allLegendHidden,
-                          legendRows.map(r => markKey(r.kind, r.name)),
-                        )}
-                        disabled={pureText}
-                        aria-label={allLegendHidden ? 'Alle Markierungen einblenden' : 'Alle Markierungen ausblenden'}
-                        title={pureText ? '„Nur Text" ist aktiv' : allLegendHidden ? 'Alle einblenden' : 'Alle ausblenden'}
-                        className="flex items-center justify-center p-1.5 rounded-lg flex-shrink-0 disabled:opacity-40"
-                        style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
-                      >
-                        {allLegendHidden ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
-                    )}
-                    {/* Save the current legend as a reusable template. */}
-                    {isOwner && Object.keys(scheme).length > 0 && (
-                      <button
-                        onClick={() => { setSaveTemplateOpen(true); setTemplateError(''); setTemplateName('') }}
-                        aria-label="Als Vorlage speichern"
-                        title="Als Vorlage speichern"
-                        className="flex items-center justify-center p-1.5 rounded-lg flex-shrink-0"
-                        style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
-                      >
-                        <Save size={15} />
-                      </button>
-                    )}
-                    {/* Scheme import — adopt a template or another nugget's meanings. */}
-                    {isOwner && (
-                      <button
-                        onClick={openImport}
-                        className="text-xs px-2.5 py-1 rounded-full flex-shrink-0"
-                        style={{ color: 'var(--accent)', border: '1px solid var(--accent)' }}
-                      >
-                        Vorlage …
-                      </button>
-                    )}
-                  </div>
-                  {/* Name prompt for "Als Vorlage speichern". */}
-                  {isOwner && saveTemplateOpen && (
-                    <div className="flex flex-col gap-1.5 p-2 rounded-lg" style={{ background: 'var(--warm)' }}>
-                      <div className="flex items-center gap-2">
-                        <input
-                          autoFocus
-                          value={templateName}
-                          onChange={e => setTemplateName(e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') saveAsTemplate() }}
-                          placeholder="Name der Vorlage"
-                          maxLength={40}
-                          className="flex-1 min-w-0 text-sm px-2.5 py-1.5 rounded-lg outline-none"
-                          style={{ background: 'var(--surface)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-                        />
-                        <button
-                          onClick={saveAsTemplate}
-                          disabled={!templateName.trim()}
-                          className="text-xs px-2.5 py-1.5 rounded-full flex-shrink-0 disabled:opacity-40"
-                          style={{ color: 'var(--surface)', background: 'var(--accent)' }}
-                        >
-                          Speichern
-                        </button>
-                        <button
-                          onClick={() => setSaveTemplateOpen(false)}
-                          aria-label="Abbrechen"
-                          className="flex items-center justify-center p-1.5 rounded-lg flex-shrink-0"
-                          style={{ color: 'var(--muted)' }}
-                        >
-                          <X size={15} />
-                        </button>
-                      </div>
-                      {templateError && (
-                        <p className="text-xs" style={{ color: 'var(--act-delete)' }}>{templateError}</p>
-                      )}
-                    </div>
-                  )}
-                  {legendRows.map(r => {
-                    const rowHidden = hiddenMarks.includes(markKey(r.kind, r.name))
-                    return (
-                    <div
-                      key={markKey(r.kind, r.name)}
-                      className="flex flex-col gap-1"
-                      // Dim the whole row while its marking style is hidden.
-                      style={{ opacity: rowHidden ? 0.45 : 1 }}
-                    >
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="flex-shrink-0"
-                        style={r.kind === 'hl'
-                          ? {
-                              width: 20, height: 20, borderRadius: '50%',
-                              background: markColorVar('hl', r.name),
-                              border: '1px solid var(--swatch-border)',
-                            }
-                          : {
-                              width: 20, height: 20, borderRadius: 6,
-                              background: 'var(--surface)',
-                              border: '1px solid var(--swatch-border)',
-                              boxShadow: `inset 0 -5px 0 ${markColorVar('ul', r.name)}`,
-                            }}
-                      />
-                      {isOwner ? (
-                        <input
-                          // Value in the key: uncontrolled inputs must remount when
-                          // the scheme changes underneath them (import, rename).
-                          key={`${markKey(r.kind, r.name)}=${scheme[markKey(r.kind, r.name)] ?? ''}`}
-                          defaultValue={scheme[markKey(r.kind, r.name)] ?? ''}
-                          placeholder={r.label}
-                          maxLength={MARK_LABEL_MAX}
-                          onBlur={e => commitMarkLabel(r.kind, r.name, e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-                          className="flex-1 min-w-0 text-sm px-2.5 py-1.5 rounded-lg outline-none"
-                          style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-                        />
-                      ) : (
-                        <span className="flex-1 min-w-0 text-sm" style={{ color: 'var(--ink)' }}>
-                          {markLabel(scheme, r.kind, r.name)}
-                        </span>
-                      )}
-                      {/* Per-style visibility toggle (eye = shown, slashed = hidden).
-                          Disabled while "Nur Text" hides everything anyway. */}
-                      <button
-                        onClick={() => toggleMarkHidden(r.kind, r.name)}
-                        disabled={pureText}
-                        aria-pressed={rowHidden}
-                        aria-label={rowHidden ? 'Markierung einblenden' : 'Markierung ausblenden'}
-                        title={pureText ? '„Nur Text" ist aktiv' : rowHidden ? 'Einblenden' : 'Ausblenden'}
-                        className="flex items-center justify-center p-1.5 rounded-lg flex-shrink-0 disabled:opacity-40"
-                        style={{ color: 'var(--muted)' }}
-                      >
-                        {rowHidden ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
-                    </div>
-                    {/* Glossary line: the colour's fixed dimension plus what it
-                        means here. The template's own wording wins; without one
-                        the built-in dimension gloss still explains the colour,
-                        so the panel is never empty. */}
-                    {glossaryOpen && (
-                      <p className="text-xs pl-[30px] pr-1 leading-snug" style={{ color: 'var(--muted)' }}>
-                        <span style={{ color: 'var(--accent)' }}>{markDimension(r.name).name}</span>
-                        {' · '}
-                        {activeTemplate?.glossary[markKey(r.kind, r.name)] ?? markGloss(r.kind, r.name)}
-                      </p>
-                    )}
-                    </div>
-                    )
-                  })}
-                </div>
-              )}
-
-              {/* The two link icons per row are meaningless without this line —
-                  an internal and an external link look identical as icons. */}
-              {marks.length > 0 && (
-                <p
-                  className="flex items-center gap-3 flex-wrap text-[11px] leading-snug flex-shrink-0"
-                  style={{ color: 'var(--muted)' }}
-                >
-                  <span className="inline-flex items-center gap-1">
-                    <Link2 size={12} /> Link für ein anderes Nugget
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Share2 size={12} /> Kurzlink zum Teilen
-                  </span>
-                </p>
-              )}
-
-              {marks.length === 0 ? (
-                <p className="text-sm text-center py-6" style={{ color: 'var(--muted)' }}>
-                  Keine Markierungen in diesem Nugget.
-                </p>
-              ) : (
-                marks.map((m, i) => (
-                  <div
-                    key={i}
-                    className="flex items-start gap-1 rounded-lg flex-shrink-0 overflow-hidden"
-                    // Row look mirrors the marking style: highlights get their
-                    // background wash, underlines a neutral fill with the text
-                    // carrying the thick coloured line. Dimmed while the style
-                    // is hidden in the text (jump still works).
-                    style={{
-                      background: m.kind === 'hl' ? markColorVar('hl', m.color) : 'var(--warm)',
-                      opacity: hiddenMarks.includes(markKey(m.kind, m.color)) ? 0.45 : 1,
-                    }}
-                  >
-                    <button
-                      onClick={() => scrollToMark(m.markIndex)}
-                      className="flex-1 min-w-0 text-left text-sm px-3 py-2 transition-all active:scale-[0.99]"
-                      style={{ color: 'var(--ink)' }}
-                    >
-                      {/* Custom colour meaning, when this nugget has named the colour. */}
-                      {hasMarkLabel(scheme, m.kind, m.color) && (
-                        <span
-                          className="block text-[10px] tracking-wide uppercase mb-0.5"
-                          style={{ color: 'var(--muted)' }}
-                        >
-                          {markLabel(scheme, m.kind, m.color)}
-                        </span>
-                      )}
-                      {/* Underline rows carry the thick coloured line on the text
-                          itself (not the row background) — keep line-clamp here. */}
-                      <span
-                        className="block line-clamp-2 break-words"
-                        style={m.kind === 'ul' ? {
-                          textDecoration: 'underline',
-                          textDecorationThickness: '0.18em',
-                          textDecorationColor: markColorVar('ul', m.color),
-                          textUnderlineOffset: '0.14em',
-                          textDecorationSkipInk: 'none',
-                        } : undefined}
-                      >
-                        {m.text || '—'}
-                      </span>
-                    </button>
-                    {/* Both deep-link flavours side by side — which one you want
-                        depends on where it is going, and that is not something
-                        the app can guess (see the legend line above the list). */}
-                    <button
-                      onClick={() => copyMarkLink(m.markIndex, 'internal')}
-                      aria-label="Link zum Einfügen in ein Nugget kopieren"
-                      className="flex-shrink-0 flex items-center justify-center p-2 rounded-lg transition-transform active:scale-95"
-                      style={{ color: 'var(--ink)' }}
-                    >
-                      {copiedMark?.index === m.markIndex && copiedMark.kind === 'internal'
-                        ? <Check size={15} /> : <Link2 size={15} />}
-                    </button>
-                    <button
-                      onClick={() => copyMarkLink(m.markIndex, 'external')}
-                      aria-label="Kurzlink zum Teilen kopieren"
-                      className="flex-shrink-0 flex items-center justify-center p-2 mr-1 rounded-lg transition-transform active:scale-95"
-                      style={{ color: 'var(--ink)' }}
-                    >
-                      {copiedMark?.index === m.markIndex && copiedMark.kind === 'external'
-                        ? <Check size={15} /> : <Share2 size={15} />}
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Scheme-import dialog — pick a source nugget with named colours, then
-          (only if THIS nugget already has names) choose replace vs. merge.
-          Metadata copy only: contentHtml is never touched. Sits above the
-          marks popup so the legend stays visible behind it. */}
-      {importOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
-          style={{ background: 'rgba(28,28,30,0.4)' }}
-          onClick={() => setImportOpen(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl overflow-hidden flex flex-col"
-            style={{ background: 'var(--surface)', maxHeight: '70vh', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div
-              className="flex items-center justify-between px-4 py-3 flex-shrink-0"
-              style={{ borderBottom: '1px solid var(--border)' }}
-            >
-              <h2 className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
-                Schema übernehmen
-              </h2>
-              <button onClick={() => setImportOpen(false)} aria-label="Schließen" style={{ color: 'var(--muted)' }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div
-              className="overflow-y-auto px-3 py-3 flex flex-col gap-2"
-              style={{ overscrollBehavior: 'contain' }}
-            >
-              {importSource ? (
-                /* Local names exist — resolve the conflict: replace or fill gaps. */
-                <>
-                  <p className="text-sm" style={{ color: 'var(--ink)' }}>
-                    Dieses Nugget hat bereits benannte Farben. Wie soll das Schema von
-                    „{importSource.title}“ übernommen werden?
-                  </p>
-                  <button
-                    onClick={() => applyImport(importSource.scheme, importSource.templateId)}
-                    className="text-left text-sm px-3 py-2.5 rounded-lg transition-all active:scale-[0.99]"
-                    style={{ background: 'var(--accent)', color: 'white' }}
-                  >
-                    Ersetzen — Schema der Quelle 1:1 übernehmen
-                  </button>
-                  <button
-                    // Merge: local names win; the source only fills unnamed colours.
-                    // This is what keeps a nugget-specific meaning like
-                    // "Leiden-Bedrängnis-Schmach-Tod" alive when a template lands.
-                    onClick={() => applyImport({ ...importSource.scheme, ...scheme }, importSource.templateId)}
-                    className="text-left text-sm px-3 py-2.5 rounded-lg transition-all active:scale-[0.99]"
-                    style={{ color: 'var(--accent)', border: '1px solid var(--accent)' }}
-                  >
-                    Ergänzen — nur Farben ohne eigenen Namen füllen
-                  </button>
-                  <button
-                    onClick={() => setImportSource(null)}
-                    className="text-sm px-3 py-2 rounded-lg"
-                    style={{ color: 'var(--muted)' }}
-                  >
-                    ← Zurück zur Auswahl
-                  </button>
-                </>
-              ) : (
-                <>
-                  {/* Curated templates first — the intended default path. */}
-                  {templates && templates.length > 0 && (
-                    <>
-                      <h3 className="text-xs tracking-widest uppercase px-1" style={{ color: 'var(--muted)' }}>
-                        Vorlagen
-                      </h3>
-                      {templates.map(t => (
-                        <SchemeSourceCard
-                          key={t.id}
-                          source={{ id: t.id, title: t.name, scheme: t.scheme, templateId: t.id, description: t.description }}
-                          onPick={() => pickImportSource({ id: t.id, title: t.name, scheme: t.scheme, templateId: t.id })}
-                        />
-                      ))}
-                    </>
-                  )}
-
-                  <h3 className="text-xs tracking-widest uppercase px-1 mt-2" style={{ color: 'var(--muted)' }}>
-                    Andere Nuggets
-                  </h3>
-                  {importSources === null ? (
-                    <p className="text-sm text-center py-4" style={{ color: 'var(--muted)' }}>Lädt…</p>
-                  ) : importSources.length === 0 ? (
-                    <p className="text-sm text-center py-4" style={{ color: 'var(--muted)' }}>
-                      Kein anderes Nugget hat benannte Farben.
-                    </p>
-                  ) : (
-                    importSources.map(src => (
-                      <SchemeSourceCard key={src.id} source={src} onPick={() => pickImportSource(src)} />
-                    ))
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Markierungen & Schema-Übernahme sheet (native modal <dialog>) */}
+      <NuggetMarksSheet
+        open={marksOpen}
+        onClose={() => setMarksOpen(false)}
+        nuggetId={nugget.id}
+        isOwner={isOwner}
+        marks={marks}
+        scheme={scheme}
+        templates={templates}
+        templateId={templateId}
+        hiddenMarks={hiddenMarks}
+        pureText={pureText}
+        copiedMark={copiedMark}
+        onScrollToMark={scrollToMark}
+        onCopyMarkLink={copyMarkLink}
+        onToggleMarkHidden={toggleMarkHidden}
+        onSetAllMarksHidden={setAllMarksHidden}
+        onCommitMarkLabel={commitMarkLabel}
+        onApplyImport={applyImport}
+        onTemplateCreated={handleTemplateCreated}
+      />
 
     </>
   )
