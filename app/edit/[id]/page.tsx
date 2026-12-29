@@ -3,11 +3,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { marked } from 'marked'
-import { Maximize2, Minimize2 } from 'lucide-react'
+import { Maximize2, Minimize2, Sparkles } from 'lucide-react'
 import NuggetEditor from '@/components/NuggetEditor'
 import DomainChips from '@/components/DomainChips'
 import TextStatsBar from '@/components/TextStatsBar'
+import WholeNuggetReworkSheet from '@/components/WholeNuggetReworkSheet'
 import { stripImportBallast } from '@/lib/content'
+import { parseDossierMeta, type DossierMeta } from '@/lib/dossierMeta'
 import { countHtml } from '@/lib/textStats'
 import { parseMarkScheme, type MarkScheme } from '@/lib/marking'
 
@@ -37,6 +39,8 @@ export default function EditPage() {
   // Colour meanings for the swatch labels (read-only here; edited via the
   // single view's legend) — not part of the dirty tracking.
   const [markScheme, setMarkScheme]   = useState<MarkScheme>({})
+  const [dossierMeta, setDossierMeta] = useState<DossierMeta | null>(null)
+  const [reworkOpen, setReworkOpen]   = useState(false)
   const [savedFlash, setSavedFlash]   = useState(false)   // brief "Gespeichert ✓" confirmation
   const [focus, setFocus]             = useState(false)   // hide metadata fields, maximize editor
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -77,6 +81,7 @@ export default function EditPage() {
 
     setDomains(domList)
     setMarkScheme(parseMarkScheme(nugget.markScheme))
+    setDossierMeta(parseDossierMeta(nugget.dossierMeta))
     setTitle(initial.title)
     setContent(initial.content)
     setDomainId(initial.domainId)
@@ -279,20 +284,39 @@ export default function EditPage() {
       {/* Sticky action bar — Abbrechen / Speichern stay reachable while scrolling
           a long nugget, instead of sitting far below the content. */}
       <header
-        className="sticky z-30 -mx-4 px-4 pt-3 pb-3 flex items-center justify-between gap-3 win-controls-inset"
+        className="sticky z-30 -mx-4 px-4 pt-3 pb-3 flex items-center justify-between gap-2 win-controls-inset"
         style={{ top: 'var(--tabbar-h, 0px)', background: 'var(--bg)', borderBottom: '1px solid var(--border)' }}
       >
-        <h1 className="text-xl" style={{ color: 'var(--ink)' }}>
+        <h1 className="text-lg sm:text-xl truncate" style={{ color: 'var(--ink)' }}>
           Bearbeiten
         </h1>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
           {savedFlash && (
-            <span className="text-xs" style={{ color: 'var(--accent)' }}>
+            <span className="text-xs hidden sm:inline" style={{ color: 'var(--accent)' }}>
               Gespeichert ✓
             </span>
           )}
+          {/* Whole-nugget AI polish → always creates a NEW nugget so the original's
+              highlights, bookmarks, and W3C anchors remain untouched. */}
+          <button
+            type="button"
+            onClick={() => setReworkOpen(true)}
+            disabled={!content.trim()}
+            className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg transition-colors active:scale-95 disabled:opacity-40"
+            style={{
+              background: 'color-mix(in srgb, var(--accent) 12%, transparent)',
+              color: 'var(--accent)',
+              border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)',
+            }}
+            aria-label="Ganzes Nugget mit KI überarbeiten"
+            title="Ganzes Nugget mit KI überarbeiten (legt neues Nugget an)"
+          >
+            <Sparkles size={14} />
+            <span>KI</span>
+          </button>
           {/* Focus mode: hide the metadata fields and maximize the text editor. */}
           <button
+            type="button"
             onClick={() => setFocus(f => !f)}
             className="p-1.5 rounded-lg transition-colors active:scale-95"
             style={{
@@ -306,22 +330,24 @@ export default function EditPage() {
             {focus ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
           <button
+            type="button"
             onClick={handleLeave}
-            className="text-xs px-3 py-1.5 rounded-lg"
+            className="text-xs px-2.5 py-1.5 rounded-lg"
             style={{ background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }}
           >
             {dirty ? 'Abbrechen' : 'Schließen'}
           </button>
           <button
+            type="button"
             onClick={handleSave}
             disabled={saving || !content.trim()}
-            className="text-xs px-3 py-1.5 rounded-lg transition-all active:scale-95"
+            className="text-xs px-2.5 py-1.5 rounded-lg transition-all active:scale-95"
             style={{
               background: content.trim() ? 'var(--accent)' : 'var(--border)',
               color:      content.trim() ? 'white'         : 'var(--muted)',
             }}
           >
-            {saving ? 'Speichert…' : 'Speichern'}
+            {saving ? 'Speichert…' : savedFlash ? 'Gespeichert ✓' : 'Speichern'}
           </button>
         </div>
       </header>
@@ -453,6 +479,21 @@ export default function EditPage() {
         </>
         )}
       </div>
+
+      {/* Whole-nugget AI polish sheet (creates a NEW nugget; original untouched) */}
+      <WholeNuggetReworkSheet
+        open={reworkOpen}
+        onClose={() => setReworkOpen(false)}
+        contentHtml={content}
+        originalTitle={title}
+        domainId={domainId}
+        sourceUrl={sourceUrl}
+        sourceLabel={sourceLabel}
+        aiChatUrl={aiChatUrl}
+        tags={tags ? tags.split(',').map(t => t.trim()).filter(Boolean) : []}
+        dossierMeta={dossierMeta}
+        onCreated={newId => router.push(`/nugget/${newId}`)}
+      />
     </>
   )
 }

@@ -1,0 +1,494 @@
+'use client'
+
+import { useCallback, useId, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, Check, Eye, FileText, Sparkles, X } from 'lucide-react'
+import { useModalDialog } from '@/components/useModalDialog'
+import ToggleSwitch from '@/components/ToggleSwitch'
+import { normalizeToHtml } from '@/lib/content'
+import {
+  DOCUMENT_REWORK_ACTIONS,
+  type DocumentReworkActionId,
+} from '@/lib/documentRework'
+import type { DossierMeta } from '@/lib/dossierMeta'
+
+interface WholeNuggetReworkSheetProps {
+  open: boolean
+  onClose: () => void
+  /** Current editor HTML (unsaved edits included; original nugget is never mutated). */
+  contentHtml: string
+  originalTitle: string
+  domainId: string
+  sourceUrl: string
+  sourceLabel: string
+  aiChatUrl: string
+  tags: string[]
+  dossierMeta: DossierMeta | null
+  /** Called with the newly created nugget's id after POST /api/nuggets succeeds. */
+  onCreated: (newNuggetId: string) => void
+}
+
+interface ReworkResult {
+  markdown: string
+  providerLabel: string
+  model: string
+  sourceChars: number
+  resultChars: number
+}
+
+/**
+ * Native modal `<dialog>` sheet for whole-nugget AI polishing on `/edit/[id]`.
+ *
+ * Deliberately NEVER overwrites the original nugget in-place (which would
+ * invalidate highlights, bookmarks, and W3C text-quote anchors). Instead, the
+ * user picks combinable polish actions + optional free-text instructions,
+ * reviews the reworked Markdown (rendered preview or editable source), adjusts
+ * the title & analysis toggle, and creates a brand-new nugget.
+ */
+export default function WholeNuggetReworkSheet({
+  open,
+  onClose,
+  contentHtml,
+  originalTitle,
+  domainId,
+  sourceUrl,
+  sourceLabel,
+  aiChatUrl,
+  tags,
+  dossierMeta,
+  onCreated,
+}: WholeNuggetReworkSheetProps) {
+  const titleId = useId()
+  const surfaceRef = useRef<HTMLDivElement>(null)
+
+  const [selectedActions, setSelectedActions] = useState<DocumentReworkActionId[]>([])
+  const [customPrompt, setCustomPrompt] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [result, setResult] = useState<ReworkResult | null>(null)
+  const [editedMarkdown, setEditedMarkdown] = useState('')
+  const [previewMode, setPreviewMode] = useState<'rendered' | 'markdown'>('rendered')
+  const [newTitle, setNewTitle] = useState('')
+  const [analyzeNow, setAnalyzeNow] = useState(true)
+
+  const handleClose = useCallback(() => {
+    setError(null)
+    setResult(null)
+    setEditedMarkdown('')
+    setPreviewMode('rendered')
+    onClose()
+  }, [onClose])
+
+  const dialogRef = useModalDialog(open, handleClose, surfaceRef)
+
+  const toggleAction = (id: DocumentReworkActionId) => {
+    const picked = DOCUMENT_REWORK_ACTIONS.find(a => a.id === id)
+    if (!picked) return
+    setSelectedActions(prev => {
+      if (prev.includes(id)) return prev.filter(a => a !== id)
+      // Drop conflicting actions in the same exclusive group (e.g. ~50% vs ~25%).
+      const filtered = picked.exclusiveGroup
+        ? prev.filter(existingId => {
+            const existing = DOCUMENT_REWORK_ACTIONS.find(a => a.id === existingId)
+            return existing?.exclusiveGroup !== picked.exclusiveGroup
+          })
+        : prev
+      return [...filtered, id]
+    })
+  }
+
+  const runRework = async () => {
+    if (loading || creating) return
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/rework/document', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contentHtml,
+          actions: selectedActions,
+          prompt: customPrompt,
+          title: originalTitle,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || `KI-Überarbeitung fehlgeschlagen (HTTP ${res.status}).`)
+
+      const next: ReworkResult = {
+        markdown: data.markdown as string,
+        providerLabel: (data.providerLabel as string) || 'KI',
+        model: (data.model as string) || '',
+        sourceChars: Number(data.sourceChars) || 0,
+        resultChars: Number(data.resultChars) || 0,
+      }
+      setResult(next)
+      setEditedMarkdown(next.markdown)
+      setPreviewMode('rendered')
+      setNewTitle(originalTitle.trim() ? `${originalTitle.trim()} (überarbeitet)` : '')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'KI-Überarbeitung fehlgeschlagen.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const createNewNugget = async () => {
+    if (!editedMarkdown.trim() || creating || loading) return
+    setCreating(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/nuggets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: newTitle.trim() || undefined,
+          contentMarkdown: editedMarkdown,
+          domainId: domainId || null,
+          sourceUrl: sourceUrl.trim() || null,
+          sourceLabel: sourceLabel.trim() || null,
+          aiChatUrl: aiChatUrl.trim() || null,
+          tags,
+          dossierMeta: dossierMeta ?? undefined,
+          // Text was already polished explicitly — never run a second AI rewrite.
+          reviseContent: false,
+          analyze: analyzeNow,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.id) {
+        throw new Error(data?.error || `Anlegen fehlgeschlagen (HTTP ${res.status}).`)
+      }
+      handleClose()
+      onCreated(data.id as string)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Neues Nugget konnte nicht angelegt werden.')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const previewHtml = useMemo(
+    () => (result && previewMode === 'rendered' ? normalizeToHtml(editedMarkdown) : ''),
+    [result, previewMode, editedMarkdown],
+  )
+
+  const deltaLabel = useMemo(() => {
+    if (!result || result.sourceChars <= 0) return null
+    const liveChars = editedMarkdown.trim().length
+    const pct = Math.round(((liveChars - result.sourceChars) / result.sourceChars) * 100)
+    const sign = pct > 0 ? '+' : ''
+    return `${result.sourceChars.toLocaleString('de-DE')} → ${liveChars.toLocaleString('de-DE')} Zeichen (${sign}${pct} %)`
+  }, [result, editedMarkdown])
+
+  const busy = loading || creating
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="nugget-sheet-dialog no-print"
+      aria-labelledby={titleId}
+      {...({ closedby: busy ? 'none' : 'any' } as Record<string, string>)}
+    >
+      <div
+        ref={surfaceRef}
+        className="nugget-sheet-surface"
+        style={{ maxWidth: '42rem' }}
+      >
+        <div className="nugget-sheet-handle" aria-hidden="true" />
+        <div
+          className="flex items-center justify-between gap-2 px-4 pt-1 pb-3 flex-shrink-0"
+          style={{ borderBottom: '1px solid var(--border)' }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {result && !busy && (
+              <button
+                type="button"
+                onClick={() => {
+                  setResult(null)
+                  setError(null)
+                }}
+                aria-label="Zurück zur Auswahl"
+                className="flex items-center justify-center p-1 rounded-lg"
+                style={{ color: 'var(--muted)' }}
+              >
+                <ArrowLeft size={16} />
+              </button>
+            )}
+            <h1 id={titleId} className="text-sm font-semibold inline-flex items-center gap-1.5 truncate" style={{ color: 'var(--ink)' }}>
+              <Sparkles size={15} style={{ color: 'var(--accent)' }} className="flex-shrink-0" />
+              {result ? 'Vorschau · Als neues Nugget' : 'Ganzes Nugget mit KI überarbeiten'}
+            </h1>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleClose}
+            aria-label="Schließen"
+            className="flex items-center justify-center p-1.5 rounded-lg disabled:opacity-40"
+            style={{ color: 'var(--muted)' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="nugget-sheet-body px-4 py-4 flex flex-col gap-4">
+          {!result ? (
+            <>
+              <p
+                className="text-xs leading-relaxed px-3 py-2 rounded-xl"
+                style={{ background: 'var(--warm)', color: 'var(--muted)' }}
+              >
+                Das Ergebnis wird als <strong style={{ color: 'var(--ink)' }}>neues Nugget</strong> angelegt —
+                dein Original, alle Markierungen und Lesezeichen bleiben unverändert.
+              </p>
+
+              <section className="flex flex-col gap-2">
+                <h2 className="text-[11px] font-medium tracking-widest uppercase" style={{ color: 'var(--muted)' }}>
+                  Aktionen (kombinierbar)
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {DOCUMENT_REWORK_ACTIONS.map(action => {
+                    const active = selectedActions.includes(action.id)
+                    return (
+                      <button
+                        key={action.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => toggleAction(action.id)}
+                        aria-pressed={active}
+                        className="text-left px-3 py-2.5 rounded-xl flex items-start gap-2.5 transition-colors disabled:opacity-50"
+                        style={{
+                          background: active
+                            ? 'color-mix(in srgb, var(--accent) 10%, var(--bg))'
+                            : 'var(--bg)',
+                          border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                        }}
+                      >
+                        <span
+                          className="mt-0.5 w-4 h-4 rounded-md flex items-center justify-center flex-shrink-0"
+                          style={{
+                            background: active ? 'var(--accent)' : 'transparent',
+                            border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                            color: '#fff',
+                          }}
+                        >
+                          {active && <Check size={11} />}
+                        </span>
+                        <span className="flex flex-col min-w-0">
+                          <span className="text-xs font-medium" style={{ color: 'var(--ink)' }}>
+                            {action.label}
+                          </span>
+                          <span className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                            {action.hint}
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
+
+              <section className="flex flex-col gap-1.5">
+                <label
+                  htmlFor={`${titleId}-prompt`}
+                  className="text-[11px] font-medium tracking-widest uppercase"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  Zusätzliche Anweisung (optional)
+                </label>
+                <textarea
+                  id={`${titleId}-prompt`}
+                  value={customPrompt}
+                  onChange={e => setCustomPrompt(e.target.value)}
+                  disabled={busy}
+                  rows={3}
+                  placeholder="z. B. Fachbegriffe im Original lassen, am Ende 3 Kernthesen als Liste ergänzen…"
+                  className="w-full text-sm px-3 py-2 rounded-xl outline-none resize-none"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+              </section>
+            </>
+          ) : (
+            <>
+              {/* Provider & length comparison */}
+              <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full"
+                  style={{ background: 'var(--warm)', color: 'var(--muted)' }}
+                >
+                  <Sparkles size={12} style={{ color: 'var(--accent)' }} />
+                  {result.providerLabel}{result.model ? ` · ${result.model}` : ''}
+                </span>
+                {deltaLabel && (
+                  <span className="tabular-nums" style={{ color: 'var(--muted)' }}>
+                    {deltaLabel}
+                  </span>
+                )}
+              </div>
+
+              {/* Editable title for the new nugget */}
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor={`${titleId}-new-title`}
+                  className="text-[11px] font-medium tracking-widest uppercase"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  Titel des neuen Nuggets
+                </label>
+                <input
+                  id={`${titleId}-new-title`}
+                  value={newTitle}
+                  onChange={e => setNewTitle(e.target.value)}
+                  disabled={busy}
+                  placeholder="Leer lassen = KI erzeugt Titel"
+                  className="w-full text-sm px-3 py-2 rounded-xl outline-none"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                />
+              </div>
+
+              {/* Rendered preview / raw Markdown switcher */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium tracking-widest uppercase" style={{ color: 'var(--muted)' }}>
+                    Überarbeiteter Inhalt
+                  </span>
+                  <div
+                    className="inline-flex rounded-lg p-0.5 text-xs"
+                    style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('rendered')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors"
+                      style={previewMode === 'rendered'
+                        ? { background: 'var(--surface)', color: 'var(--ink)', fontWeight: 500 }
+                        : { color: 'var(--muted)' }}
+                    >
+                      <Eye size={12} />
+                      Vorschau
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('markdown')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors"
+                      style={previewMode === 'markdown'
+                        ? { background: 'var(--surface)', color: 'var(--ink)', fontWeight: 500 }
+                        : { color: 'var(--muted)' }}
+                    >
+                      <FileText size={12} />
+                      Markdown
+                    </button>
+                  </div>
+                </div>
+
+                {previewMode === 'rendered' ? (
+                  <div
+                    className="nugget-content px-3.5 py-3 rounded-xl max-h-72 overflow-y-auto text-sm"
+                    style={{
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border)',
+                      overscrollBehavior: 'contain',
+                    }}
+                    dangerouslySetInnerHTML={{ __html: previewHtml }}
+                  />
+                ) : (
+                  <textarea
+                    value={editedMarkdown}
+                    onChange={e => setEditedMarkdown(e.target.value)}
+                    disabled={busy}
+                    rows={12}
+                    className="w-full text-xs font-mono px-3 py-2.5 rounded-xl outline-none resize-y"
+                    style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                  />
+                )}
+              </div>
+
+              {/* Analysis toggle */}
+              <div
+                className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl"
+                style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+              >
+                <div className="flex flex-col min-w-0">
+                  <span className="text-xs font-medium" style={{ color: 'var(--ink)' }}>
+                    Konzepte direkt analysieren
+                  </span>
+                  <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                    Aus = Sammelmodus (später in Details auslösbar)
+                  </span>
+                </div>
+                <ToggleSwitch
+                  checked={analyzeNow}
+                  onChange={() => setAnalyzeNow(a => !a)}
+                  disabled={busy}
+                  label="Konzepte direkt analysieren"
+                />
+              </div>
+            </>
+          )}
+
+          {error && (
+            <p className="text-xs px-3 py-2 rounded-lg" style={{ background: 'var(--warm)', color: 'var(--act-delete)' }}>
+              {error}
+            </p>
+          )}
+        </div>
+
+        {/* Sticky footer actions */}
+        <div
+          className="flex items-center justify-end gap-2 px-4 py-3 flex-shrink-0"
+          style={{ borderTop: '1px solid var(--border)' }}
+        >
+          {!result ? (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleClose}
+                className="text-xs px-3 py-1.5 rounded-lg disabled:opacity-40"
+                style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
+              >
+                Abbrechen
+              </button>
+              <button
+                type="button"
+                disabled={busy || !contentHtml.trim()}
+                onClick={() => void runRework()}
+                className="inline-flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50"
+                style={{ background: 'var(--accent)', color: 'white' }}
+              >
+                <Sparkles size={13} />
+                {loading ? 'KI überarbeitet…' : 'Überarbeiten'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setResult(null)
+                  setError(null)
+                }}
+                className="text-xs px-3 py-1.5 rounded-lg disabled:opacity-40"
+                style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
+              >
+                Anweisung anpassen
+              </button>
+              <button
+                type="button"
+                disabled={busy || !editedMarkdown.trim()}
+                onClick={() => void createNewNugget()}
+                className="inline-flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50"
+                style={{ background: 'var(--accent)', color: 'white' }}
+              >
+                <Sparkles size={13} />
+                {creating ? (analyzeNow ? 'Legt an & analysiert…' : 'Legt an…') : 'Als neues Nugget anlegen'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </dialog>
+  )
+}

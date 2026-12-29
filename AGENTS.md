@@ -17,7 +17,7 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind v4 · Prisma 7 + S
 - **Access model:** Public reads are intentional for the core reading app, while ALL writes and private/paid endpoints are strictly owner-gated (`lib/auth.ts` + `proxy.ts`):
   - Protected pages: `/add`, `/edit/*`, `/admin`, `/tools`, `/brain`.
   - Protected read/private APIs (exceptions to public-read): `/api/google/*`, `/api/tools/*`, `/api/llm/status`, `/api/inbox*`, `/api/worker/*`.
-  - Protected paid/private write APIs: `/api/ask`, `/api/brain/chat`, `/api/brain/transcribe`, `/api/rework`, `/api/nuggets/[id]/analyze`, `/api/inbox/[id]/apply`, plus all standard `POST`/`PATCH`/`DELETE` routes.
+  - Protected paid/private write APIs: `/api/ask`, `/api/brain/chat`, `/api/brain/transcribe`, `/api/rework`, `/api/rework/document`, `/api/nuggets/[id]/analyze`, `/api/inbox/[id]/apply`, plus all standard `POST`/`PATCH`/`DELETE` routes.
   - **Worker auth:** `Authorization: Bearer <WORKER_API_TOKEN>` (`lib/workerAuth.ts`) is ONLY valid on `/api/inbox*` and `/api/worker/*` — never broaden it.
 
 ## Core Architectural Invariants (Do Not Break)
