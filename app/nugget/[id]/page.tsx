@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import Link from 'next/link'
 import NuggetReader from '@/components/NuggetReader'
@@ -9,8 +9,9 @@ import PeekTabView from '@/components/PeekTabView'
 import { useTabs } from '@/components/TabsContext'
 import AnnotationSheet, { type NuggetAnnotation } from '@/components/AnnotationSheet'
 import ScrollJumpButton from '@/components/ScrollJumpButton'
-import ReadingThemePicker from '@/components/ReadingThemePicker'
-import SpeechPlayer from '@/components/SpeechPlayer'
+import NuggetSettingsSheet from '@/components/NuggetSettingsSheet'
+import NuggetInfoSheet, { type InfoNuggetConceptEntry } from '@/components/NuggetInfoSheet'
+import NuggetGlossaryModal from '@/components/NuggetGlossaryModal'
 import { useSpeech } from '@/components/useSpeech'
 import { useSelectionRange } from '@/components/useSelectionRange'
 import { useNearbySourceHighlight } from '@/components/useNearbySourceHighlight'
@@ -31,12 +32,7 @@ import {
 } from '@/lib/marking'
 import type { MarkTemplateView } from '@/lib/markTemplates'
 import { useOwner } from '@/components/OwnerContext'
-import {
-  getNuggetFontSize, setNuggetFontSize,
-  MIN_FONT_SIZE, MAX_FONT_SIZE, DEFAULT_FONT_SIZE, FONT_SIZE_STEP,
-} from '@/lib/nuggetFontSize'
-import HoldToDeleteButton from '@/components/HoldToDeleteButton'
-import ToggleSwitch from '@/components/ToggleSwitch'
+import { getNuggetFontSize, setNuggetFontSize, DEFAULT_FONT_SIZE } from '@/lib/nuggetFontSize'
 import DossierToc, { type DossierTocHeading } from '@/components/DossierToc'
 import DossierStudyOverlays, { type ActiveGlossaryPopover, type ActiveBiblePopover, type ActiveConceptPopover } from '@/components/DossierStudyOverlays'
 import SectionAskSheet, { type AskSectionTarget } from '@/components/SectionAskSheet'
@@ -45,7 +41,7 @@ import { parseDossierMeta } from '@/lib/dossierMeta'
 import { extractGlossaryFromElement, findGlossaryMatches, mergeGlobalGlossaryEntries, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
 import { findBibleRefMatches, findFirstConceptMatches, type BibleRefMatch, type ConceptLinkMatch } from '@/lib/inlineOverlays'
 import type { ReadingOverlaysPayload } from '@/lib/globalOverlays'
-import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Waypoints, Printer, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, Plus, BookOpen, Save, Type, Hash, MessageSquare, RotateCcw, Sparkles, ListTree, BookMarked, Anchor, Tags } from 'lucide-react'
+import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Link2, Share2, Pencil, ArrowLeft, MessageSquareText, Settings, Eye, EyeOff, BookOpen, Save, Type, ListTree } from 'lucide-react'
 
 /**
  * A scheme the legend can adopt: either a curated template or another nugget's
@@ -116,24 +112,6 @@ interface Domain {
   color: string | null
 }
 
-interface ConceptLabel {
-  language: string
-  term: string
-}
-
-interface Concept {
-  id: string
-  description: string
-  labels: ConceptLabel[]
-  _count: { nuggets: number }
-}
-
-interface NuggetConceptEntry {
-  relevance: number
-  note: string | null
-  concept: Concept
-}
-
 interface Nugget {
   id: string
   title: string
@@ -146,7 +124,7 @@ interface Nugget {
   markTemplateId: string | null
   dossierMeta: string | null
   domain: Domain | null
-  concepts: NuggetConceptEntry[]
+  concepts: InfoNuggetConceptEntry[]
   createdAt: string
   analyzedAt: string | null // null = saved in Sammelmodus, concept analysis not run yet
 }
@@ -159,22 +137,56 @@ interface RelatedNugget {
   sharedConcepts: { id: string; term: string }[]
 }
 
-/** Returns the best display label: German → English → first available. */
-function primaryLabel(labels: ConceptLabel[]): string {
-  return (
-    labels.find(l => l.language === 'de')?.term ??
-    labels.find(l => l.language === 'en')?.term ??
-    labels[0]?.term ?? '?'
-  )
+/**
+ * Selector matching every reader marking in the rendered content: highlight
+ * marks and coloured underlines. collectDocumentMarks/scrollToMark/copyMarkLink
+ * must all use THIS selector so an entry's index resolves to the same element
+ * everywhere (querySelectorAll returns document order regardless of tag).
+ */
+const MARK_SELECTOR = 'mark, u[data-color]'
+
+interface DocumentMarkEntry {
+  text: string
+  color: string
+  kind: MarkKind
+  markIndex: number
 }
 
 /**
- * Selector matching every reader marking in the rendered content: highlight
- * marks and coloured underlines. openMarks/scrollToMark/copyMarkLink must all
- * use THIS selector so an entry's index resolves to the same element everywhere
- * (querySelectorAll returns document order regardless of tag).
+ * Collect reader markings (highlights + coloured underlines) from a rendered
+ * root, merging consecutive elements of the same style + colour separated only
+ * by whitespace/block boundaries (ProseMirror splits multi-paragraph marks).
+ * Shared by both the sticky-bar badge counter and the Markierungen popup so
+ * the count always matches the popup's rows.
  */
-const MARK_SELECTOR = 'mark, u[data-color]'
+function collectDocumentMarks(root: HTMLElement): DocumentMarkEntry[] {
+  const nodes = Array.from(root.querySelectorAll(MARK_SELECTOR))
+  const groups: (DocumentMarkEntry & { lastEl: Element })[] = []
+
+  nodes.forEach((el, i) => {
+    const kind: MarkKind = el.tagName === 'MARK' ? 'hl' : 'ul'
+    const color = el.getAttribute('data-color') ?? 'yellow'
+    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+    const prev = groups[groups.length - 1]
+
+    let contiguous = false
+    if (prev && prev.color === color && prev.kind === kind) {
+      const between = document.createRange()
+      between.setStartAfter(prev.lastEl)
+      between.setEndBefore(el)
+      contiguous = between.toString().replace(/\s+/g, '') === ''
+    }
+
+    if (prev && contiguous) {
+      prev.text = `${prev.text} ${text}`.trim()
+      prev.lastEl = el
+    } else {
+      groups.push({ text, color, kind, markIndex: i, lastEl: el })
+    }
+  })
+
+  return groups.map(({ text, color, kind, markIndex }) => ({ text, color, kind, markIndex }))
+}
 
 /**
  * Below this much scrollable height the reading-progress hairline is hidden —
@@ -194,7 +206,7 @@ const MIN_PROGRESS_SCROLL_PX = 600
  * Do NOT add a ninth button or widen these boxes without redoing this sum —
  * rare actions belong in the settings row (PDF, delete) instead.
  */
-const ACTION_BTN = 'flex items-center justify-center w-9 h-9 rounded-lg transition-colors shrink-0'
+const ACTION_BTN = 'relative flex items-center justify-center w-9 h-9 rounded-lg transition-colors shrink-0'
 
 /**
  * Look of the sticky-bar action buttons: each action carries its own colour
@@ -210,37 +222,6 @@ function actionStyle(color?: string, active?: boolean): CSSProperties {
     background: `color-mix(in srgb, ${color} 12%, transparent)`,
     border: `1px solid color-mix(in srgb, ${color} 30%, transparent)`,
   }
-}
-
-/**
- * One tile in the Ansicht-panel's settings grid: icon + static label + a real
- * ToggleSwitch flush right. The label text never changes with state (unlike
- * the old "Versangaben an/aus" buttons) — the switch alone carries the state,
- * so there is nothing to memorize about what a colour means.
- */
-function SettingsToggleTile({ icon, label, checked, onChange, disabled }: {
-  icon: ReactNode
-  label: string
-  checked: boolean
-  onChange: () => void
-  disabled?: boolean
-}) {
-  return (
-    <div className="nugget-settings-tile" data-disabled={disabled}>
-      <span style={{ color: 'var(--muted)' }}>{icon}</span>
-      <span className="text-xs" style={{ color: 'var(--ink)' }}>{label}</span>
-      <span style={{ marginLeft: 'auto' }}>
-        <ToggleSwitch checked={checked} onChange={onChange} disabled={disabled} label={label} />
-      </span>
-    </div>
-  )
-}
-
-/** Formats an ISO date as a short German date (e.g. 9. Juni 2026). */
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('de-DE', {
-    day: 'numeric', month: 'long', year: 'numeric',
-  })
 }
 
 /**
@@ -611,7 +592,9 @@ export default function NuggetDetailPage() {
   // sessionStorage like its siblings.
   const [pureText, setPureText] = useState(false)
   const [marksOpen, setMarksOpen]     = useState(false)
-  const [marks, setMarks]             = useState<{ text: string; color: string; kind: MarkKind; markIndex: number }[]>([])
+  const [marks, setMarks]             = useState<DocumentMarkEntry[]>([])
+  // Live count of merged reader markings (drives the subtle sticky-bar badge).
+  const [markCount, setMarkCount]     = useState(0)
   // Per-nugget colour meanings (legend), parsed from nugget.markScheme and kept
   // as live state so legend edits reflect immediately in swatches + popup rows.
   const [scheme, setScheme]           = useState<MarkScheme>({})
@@ -634,15 +617,6 @@ export default function NuggetDetailPage() {
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
   const [templateName, setTemplateName]   = useState('')
   const [templateError, setTemplateError] = useState('')
-  // Manual concept linking: force a connection the AI extraction missed (or
-  // remove one), without waiting for a re-extraction. Mirrors an
-  // `existingConcepts` entry from lib/concepts.ts — id + required thesis-note.
-  const [addConceptOpen, setAddConceptOpen]     = useState(false)
-  const [conceptCandidates, setConceptCandidates] = useState<Concept[] | null>(null)
-  const [conceptQuery, setConceptQuery]         = useState('')
-  const [pickedConcept, setPickedConcept]       = useState<Concept | null>(null)
-  const [conceptNote, setConceptNote]           = useState('')
-  const [savingConcept, setSavingConcept]       = useState(false)
   // On-demand concept analysis (Sammelmodus nuggets + re-analysis after edits).
   const [analyzing, setAnalyzing]               = useState(false)
   const [analyzeError, setAnalyzeError]         = useState('')
@@ -691,7 +665,6 @@ export default function NuggetDetailPage() {
   const glossaryMatchesRef = useRef<GlossaryMatch[]>([])
   const [activeGlossary, setActiveGlossary] = useState<ActiveGlossaryPopover | null>(null)
   const [glossaryModalOpen, setGlossaryModalOpen] = useState(false)
-  const [glossaryFilter, setGlossaryFilter] = useState('')
   const glossaryHoverTimerRef = useRef<number>(0)
   const glossaryHideTimerRef = useRef<number>(0)
   const [askTarget, setAskTarget] = useState<AskSectionTarget | null>(null)
@@ -813,10 +786,11 @@ export default function NuggetDetailPage() {
     const resolveAll = () => {
       const root = contentRef.current
       const ready = !!root && (root.textContent ?? '').trim().length > 0
-      if (!ready && annotations.length > 0 && attempts++ < 40) {
+      if (!ready && attempts++ < 40) {
         raf = requestAnimationFrame(resolveAll)
         return
       }
+      setMarkCount(root ? collectDocumentMarks(root).length : 0)
       const map = new Map<string, Range>()
       if (root) {
         for (const a of annotations) {
@@ -1347,41 +1321,6 @@ export default function NuggetDetailPage() {
   }
 
   /**
-   * Open the concept-link dialog and load every candidate concept (list GET,
-   * same client-filter pattern as the scheme-import dialog above).
-   */
-  const openAddConcept = () => {
-    setAddConceptOpen(true)
-    setPickedConcept(null)
-    setConceptQuery('')
-    setConceptNote('')
-    setConceptCandidates(null)
-    fetch('/api/concepts')
-      .then(r => (r.ok ? r.json() : []))
-      .then((rows: Concept[]) => setConceptCandidates(rows))
-      .catch(() => setConceptCandidates([]))
-  }
-
-  /** Persist the manual link, then reload the nugget so the Konzepte list picks it up. */
-  const linkConcept = async () => {
-    if (!pickedConcept || !conceptNote.trim() || savingConcept) return
-    setSavingConcept(true)
-    try {
-      const res = await fetch(`/api/nuggets/${id}/concepts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conceptId: pickedConcept.id, note: conceptNote.trim() }),
-      })
-      if (res.ok) {
-        setAddConceptOpen(false)
-        await load()
-      }
-    } finally {
-      setSavingConcept(false)
-    }
-  }
-
-  /**
    * Run the concept analysis now (owner-only, costs tokens). A re-analysis
    * replaces only the AI edges — hand-made links survive — so it is confirmed
    * first; a never-analysed nugget starts straight away.
@@ -1555,43 +1494,11 @@ export default function NuggetDetailPage() {
     router.push(`/edit/${id}`)
   }
 
-  /**
-   * Collect reader markings (highlights + coloured underlines) from the
-   * rendered content and open the popup. A single block selection spanning
-   * several paragraphs becomes one element per paragraph (ProseMirror can't
-   * span block boundaries), so we merge consecutive markings of the same
-   * style + colour that are only separated by whitespace/block boundaries
-   * into one list entry. `markIndex` keeps each entry pointing at its first
-   * element (index over the shared MARK_SELECTOR list) for scroll-to.
-   */
+  /** Collect reader markings and open the Markierungen popup. */
   const openMarks = () => {
-    const nodes = Array.from(contentRef.current?.querySelectorAll(MARK_SELECTOR) ?? [])
-    const groups: { text: string; color: string; kind: MarkKind; markIndex: number; lastEl: Element }[] = []
-
-    nodes.forEach((el, i) => {
-      const kind: MarkKind = el.tagName === 'MARK' ? 'hl' : 'ul'
-      const color = el.getAttribute('data-color') ?? 'yellow'
-      const text  = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
-      const prev  = groups[groups.length - 1]
-
-      let contiguous = false
-      if (prev && prev.color === color && prev.kind === kind) {
-        const between = document.createRange()
-        between.setStartAfter(prev.lastEl)
-        between.setEndBefore(el)
-        // Only whitespace between the two marks → same continuous selection.
-        contiguous = between.toString().replace(/\s+/g, '') === ''
-      }
-
-      if (prev && contiguous) {
-        prev.text   = `${prev.text} ${text}`.trim()
-        prev.lastEl = el
-      } else {
-        groups.push({ text, color, kind, markIndex: i, lastEl: el })
-      }
-    })
-
-    setMarks(groups.map(({ text, color, kind, markIndex }) => ({ text, color, kind, markIndex })))
+    const collected = contentRef.current ? collectDocumentMarks(contentRef.current) : []
+    setMarks(collected)
+    setMarkCount(collected.length)
     setMarksOpen(true)
   }
 
@@ -1929,7 +1836,6 @@ export default function NuggetDetailPage() {
     setMarksOpen(false)
     setInfoOpen(false)
     setViewOpen(false)
-    setAddConceptOpen(false)
     setImportOpen(false)
     setSaveTemplateOpen(false)
     setTocDrawerOpen(false)
@@ -2174,29 +2080,10 @@ export default function NuggetDetailPage() {
   const tags = JSON.parse(nugget.tags || '[]') as string[]
   const dossierMeta = parseDossierMeta(nugget.dossierMeta)
   const activeHeading = tocHeadings[activeHeadingIdx] ?? tocHeadings[0] ?? null
-  const filteredGlossary = glossaryEntries.filter(entry => {
-    const q = glossaryFilter.trim().toLowerCase()
-    if (!q) return true
-    return (
-      entry.term.toLowerCase().includes(q) ||
-      entry.transliteration.toLowerCase().includes(q) ||
-      entry.meaning.toLowerCase().includes(q) ||
-      entry.context.toLowerCase().includes(q)
-    )
-  })
   // Most-connected concepts first (how many other nuggets share each concept).
   const concepts = [...nugget.concepts].sort(
     (a, b) => b.concept._count.nuggets - a.concept._count.nuggets,
   )
-  // Candidates for the manual concept-link dialog: not yet linked to this
-  // nugget, and matching the search query across every label (any language).
-  const conceptMatches = (conceptCandidates ?? [])
-    .filter(c => !concepts.some(({ concept }) => concept.id === c.id))
-    .filter(c => {
-      const q = conceptQuery.trim().toLowerCase()
-      return !q || c.labels.some(l => l.term.toLowerCase().includes(q))
-    })
-    .slice(0, 30)
   // Bible imports carry <sup data-verse> atoms — only they get the verse toggle.
   const hasVerses = nugget.contentHtml.includes('data-verse=')
 
@@ -2273,36 +2160,46 @@ export default function NuggetDetailPage() {
           </button>
           <button
             onClick={openMarks}
-            aria-label="Markierungen"
+            aria-label={markCount > 0 ? `Markierungen (${markCount})` : 'Markierungen'}
             className={ACTION_BTN}
-            style={actionStyle('var(--act-marks)')}
+            style={actionStyle('var(--act-marks)', marksOpen)}
           >
             <Highlighter size={16} />
+            {markCount > 0 && (
+              <span className="action-badge" aria-hidden="true">
+                {markCount > 99 ? '99+' : markCount}
+              </span>
+            )}
           </button>
           {(isOwner || annotations.length > 0) && (
             <button
               onClick={() => (annotationsOpen ? closeAnnotations() : openAnnotations())}
-              aria-label="Kommentare"
+              aria-label={annotations.length > 0 ? `Kommentare (${annotations.length})` : 'Kommentare'}
               className={ACTION_BTN}
               style={actionStyle('var(--act-comments)', annotationsOpen)}
             >
               <MessageSquareText size={16} />
+              {annotations.length > 0 && (
+                <span className="action-badge" aria-hidden="true">
+                  {annotations.length > 99 ? '99+' : annotations.length}
+                </span>
+              )}
             </button>
           )}
-          {/* The gear, not "AA": this row carries the view settings AND the
-              rare document actions (PDF, delete), so it is the workbench for
-              this nugget rather than a font-size control. */}
+          {/* Opens the "Einstellungen & Aktionen" bottom sheet (Leseschichten,
+              Darstellung, Aktionen) without pushing the reading text away. */}
           <button
             onClick={() => setViewOpen(o => !o)}
             aria-label="Einstellungen & Aktionen"
             className={ACTION_BTN}
-            style={actionStyle('var(--act-view)', viewOpen)}
+            style={actionStyle(
+              'var(--act-view)',
+              viewOpen || speech.status === 'playing' || speech.status === 'paused',
+            )}
           >
             <Settings size={16} />
           </button>
-          {/* Info stays neutral on purpose — colouring every single icon would
-              drown out the meaningful hues. It is now purely INFORMATION about
-              the nugget; anything you *do* to the nugget lives under the gear. */}
+          {/* Opens the "Details & Konzepte" sheet at any scroll position. */}
           <button
             onClick={() => setInfoOpen(o => !o)}
             aria-label="Details & Konzepte"
@@ -2322,6 +2219,36 @@ export default function NuggetDetailPage() {
             </button>
           )}
         </div>
+
+        {/* Visible 1-tap reminder while "Nur Text" hides all marks & overlays
+            so readers never wonder why highlights/comments vanished. */}
+        {pureText && (
+          <div
+            className="mt-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs"
+            style={{
+              background: 'var(--warm)',
+              border: '1px solid var(--border)',
+              color: 'var(--ink)',
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <Type size={13} style={{ color: 'var(--accent)' }} className="flex-shrink-0" />
+              <span className="truncate">Nur Text aktiv · Markierungen ausgeblendet</span>
+            </span>
+            <button
+              type="button"
+              onClick={togglePureText}
+              className="text-xs font-medium px-2 py-0.5 rounded-md flex-shrink-0"
+              style={{
+                color: 'var(--accent)',
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              Einblenden
+            </button>
+          </div>
+        )}
 
         {/* Compact TOC trigger strip below the 8-icon bar: keeps the 8-icon
             375px budget untouched while giving iPhone / iPad / collapsed-sidebar
@@ -2430,138 +2357,8 @@ export default function NuggetDetailPage() {
           </div>
         )}
 
-        {/* Settings panel — the ONE home for everything that changes how this
-            nugget reads (font size, verse markers, comment indicators) plus the
-            rare document actions below. It expands INSIDE the sticky bar,
-            pushing the text down instead of covering it: reading has priority,
-            so no overlay ever sits on the words. Adjusting from here also never
-            costs the reading position, which the info panel above the content
-            would. Rendered as its own card (`.nugget-settings-panel`) so it
-            reads as a distinct surface, not a loose row of buttons floating
-            on the sticky bar's background. */}
-        {viewOpen && (
-          <div className="nugget-settings-panel">
-            <div className="nugget-settings-grid">
-              {/* "Nur Text" master switch — completely unannotated reading in
-                  one tap. While on, the individual visibility toggles below
-                  (and the legend eyes in the marks popup) are dimmed: the
-                  master wins. Every tile's state lives in the switch position,
-                  never in the label text or a colour fill alone. */}
-              <SettingsToggleTile
-                icon={<Type size={15} />}
-                label="Nur Text"
-                checked={pureText}
-                onChange={togglePureText}
-              />
-              {hasVerses && (
-                <SettingsToggleTile
-                  icon={<Hash size={15} />}
-                  label="Versangaben"
-                  checked={showVerses}
-                  disabled={pureText}
-                  onChange={toggleVerses}
-                />
-              )}
-              {annotations.length > 0 && (
-                <SettingsToggleTile
-                  icon={<MessageSquare size={15} />}
-                  label="Kommentarstellen"
-                  checked={showAnnotationMarks}
-                  disabled={pureText}
-                  onChange={toggleAnnotationMarks}
-                />
-              )}
-              {glossaryEntries.length > 0 && (
-                <SettingsToggleTile
-                  icon={<BookMarked size={15} />}
-                  label="Glossar"
-                  checked={showGlossary}
-                  disabled={pureText}
-                  onChange={toggleGlossary}
-                />
-              )}
-              {bibleRefCount > 0 && (
-                <SettingsToggleTile
-                  icon={<BookOpen size={15} />}
-                  label="Bibelstellen"
-                  checked={showBibleRefs}
-                  disabled={pureText}
-                  onChange={toggleBibleRefs}
-                />
-              )}
-              {conceptLinkCount > 0 && (
-                <SettingsToggleTile
-                  icon={<Tags size={15} />}
-                  label="Konzept-Links"
-                  checked={showConceptLinks}
-                  disabled={pureText}
-                  onChange={toggleConceptLinks}
-                />
-              )}
-            </div>
-
-            <div className="nugget-settings-fontrow">
-              <span className="text-xs" style={{ color: 'var(--ink)' }}>Schrift</span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => changeFontSize(-FONT_SIZE_STEP)}
-                  disabled={fontSize <= MIN_FONT_SIZE}
-                  aria-label="Schrift verkleinern"
-                  className="flex items-center justify-center w-8 h-8 rounded-lg disabled:opacity-40"
-                  style={{ color: 'var(--ink)', border: '1px solid var(--border)', fontSize: '12px' }}
-                >
-                  A
-                </button>
-                <span className="text-xs tabular-nums w-10 text-center" style={{ color: 'var(--ink)' }}>
-                  {fontSize} px
-                </span>
-                <button
-                  onClick={() => changeFontSize(FONT_SIZE_STEP)}
-                  disabled={fontSize >= MAX_FONT_SIZE}
-                  aria-label="Schrift vergrößern"
-                  className="flex items-center justify-center w-8 h-8 rounded-lg disabled:opacity-40"
-                  style={{ color: 'var(--ink)', border: '1px solid var(--border)', fontSize: '17px' }}
-                >
-                  A
-                </button>
-                <button
-                  onClick={resetFontSize}
-                  disabled={fontSize === DEFAULT_FONT_SIZE}
-                  aria-label="Schriftgröße zurücksetzen"
-                  className="flex items-center justify-center w-8 h-8 rounded-lg disabled:opacity-40"
-                  style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
-                >
-                  <RotateCcw size={14} />
-                </button>
-              </div>
-            </div>
-
-            <ReadingThemePicker />
-
-            {/* Actions: these DO something to the nugget rather than change
-                how it looks. "Vorlesen" needs room to grow — it has more
-                states (bereitet vor / spielt / pausiert) than a toggle and
-                needs space for a stop button and error text. */}
-            <div className="nugget-settings-actions">
-              <SpeechPlayer {...speech} />
-              <Link
-                href={`/nugget/${nugget.id}/print`}
-                className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg"
-                style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
-              >
-                <Printer size={14} />
-                Als PDF
-              </Link>
-              {isOwner && (
-                <HoldToDeleteButton
-                  onConfirm={handleDelete}
-                  label="Löschen"
-                  className="ml-auto"
-                />
-              )}
-            </div>
-          </div>
-        )}
+        {/* Settings & actions now live in NuggetSettingsSheet (bottom sheet)
+            so opening them never pushes the reading text out of the viewport. */}
       </div>
 
       <header className="pt-4 pb-2">
@@ -2583,205 +2380,6 @@ export default function NuggetDetailPage() {
         )}
       </header>
 
-      {/* Collapsible info panel — toggled from the top bar, rendered above the
-          content so it stays visible without scrolling a long nugget.
-          Strictly INFORMATION about the nugget: what it is, where it came from,
-          what it connects to. Reading settings and actions live under the gear
-          in the sticky bar, never in both places — font size and Versangaben
-          used to be duplicated here, on the same state, for no gain. */}
-      {infoOpen && (
-        <div
-          className="mb-6 px-4 py-4 rounded-xl flex flex-col gap-5"
-          style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
-        >
-            {/* Status */}
-            <div>
-              <h2 className="text-xs tracking-widest uppercase mb-2" style={{ color: 'var(--muted)' }}>
-                Status
-              </h2>
-              <p className="text-sm" style={{ color: 'var(--ink)' }}>
-                Erstellt: {formatDate(nugget.createdAt)}
-              </p>
-            </div>
-
-            {/* Links */}
-            {(nugget.sourceUrl || nugget.aiChatUrl) && (
-              <div className="flex gap-4 flex-wrap">
-                {nugget.sourceUrl && (
-                  <a
-                    href={nugget.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs flex items-center gap-1.5"
-                    style={{ color: 'var(--accent-light)' }}
-                  >
-                    <span>↗</span>
-                    <span>{nugget.sourceLabel || 'Quelle'}</span>
-                  </a>
-                )}
-                {nugget.aiChatUrl && (
-                  <a
-                    href={nugget.aiChatUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs flex items-center gap-1.5"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    <span>✦</span>
-                    <span>KI-Chat öffnen</span>
-                  </a>
-                )}
-              </div>
-            )}
-
-            {/* Tags */}
-            {tags.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {tags.map(tag => (
-                  <span
-                    key={tag}
-                    className="text-xs px-2.5 py-1 rounded-full"
-                    style={{ background: 'var(--warm)', color: 'var(--muted)' }}
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Dossier metadata (personal anchors & corpus scope from YAML frontmatter) */}
-            {dossierMeta && (dossierMeta.personalAnchors?.length || dossierMeta.corpusScope?.length) && (
-              <div className="flex flex-col gap-3">
-                {dossierMeta.personalAnchors && dossierMeta.personalAnchors.length > 0 && (
-                  <div>
-                    <h2 className="text-xs tracking-widest uppercase mb-2 flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
-                      <Anchor size={12} />
-                      Persönliche Anker
-                    </h2>
-                    <ul className="flex flex-col gap-1.5">
-                      {dossierMeta.personalAnchors.map((a, i) => (
-                        <li
-                          key={i}
-                          className="text-xs px-3 py-1.5 rounded-lg"
-                          style={{ background: 'var(--bg)', color: 'var(--ink)' }}
-                        >
-                          {a}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {dossierMeta.corpusScope && dossierMeta.corpusScope.length > 0 && (
-                  <div>
-                    <h2 className="text-xs tracking-widest uppercase mb-1.5" style={{ color: 'var(--muted)' }}>
-                      Corpus-Umfang
-                    </h2>
-                    <ul className="flex flex-col gap-1">
-                      {dossierMeta.corpusScope.map((c, i) => (
-                        <li key={i} className="text-xs" style={{ color: 'var(--muted)' }}>
-                          · {c}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Concepts — sorted by how many nuggets share them. Each entry shows
-                the edge reading (NuggetConcept.note): what THIS nugget says about
-                the concept — the WHY of the link, not just that it exists. */}
-            {(concepts.length > 0 || isOwner) && (
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h2 className="text-xs tracking-widest uppercase" style={{ color: 'var(--muted)' }}>
-                    Konzepte
-                  </h2>
-                  <div className="flex items-center gap-1.5">
-                    {/* On-demand analysis: first run for a Sammelmodus nugget,
-                        re-run after the text has grown. */}
-                    {isOwner && (
-                      <button
-                        onClick={analyzeNugget}
-                        disabled={analyzing}
-                        aria-label={nugget.analyzedAt ? 'KI-Analyse erneut ausführen' : 'KI-Analyse ausführen'}
-                        className="text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5"
-                        style={{ color: 'var(--accent)', border: '1px solid var(--accent)', opacity: analyzing ? 0.5 : 1 }}
-                      >
-                        <Sparkles size={13} />
-                        <span>{analyzing ? 'Analysiere …' : nugget.analyzedAt ? 'Neu analysieren' : 'Analysieren'}</span>
-                      </button>
-                    )}
-                    {/* Manual override: link an existing concept the AI extraction
-                        missed, without waiting for a re-extraction. */}
-                    {isOwner && (
-                      <button
-                        onClick={openAddConcept}
-                        aria-label="Konzept verknüpfen"
-                        className="w-6 h-6 rounded-full flex items-center justify-center"
-                        style={{ color: 'var(--accent)', border: '1px solid var(--accent)' }}
-                      >
-                        <Plus size={13} />
-                      </button>
-                    )}
-                    {/* Entry into the ego-network view, focused on this nugget. */}
-                    <Link
-                      href={`/graph?type=nugget&id=${nugget.id}`}
-                      className="text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5"
-                      style={{ color: 'var(--accent)', border: '1px solid var(--accent)' }}
-                    >
-                      <Waypoints size={13} />
-                      <span>Netz</span>
-                    </Link>
-                  </div>
-                </div>
-                {analyzeError && (
-                  <p className="text-xs mb-2" style={{ color: 'var(--accent)' }}>
-                    {analyzeError}
-                  </p>
-                )}
-                {concepts.length === 0 ? (
-                  <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                    {nugget.analyzedAt ? 'Noch keine Konzepte verknüpft.' : 'Noch nicht analysiert.'}
-                  </p>
-                ) : (
-                  <div className="flex flex-col gap-2.5">
-                    {concepts.map(({ concept, note }) => (
-                      <div key={concept.id}>
-                        <div className="inline-flex items-center gap-1">
-                          <Link
-                            href={`/concepts/${concept.id}`}
-                            className="inline-flex text-xs px-2.5 py-1 rounded-full items-center gap-1.5"
-                            style={{ color: 'var(--accent)', border: '1px solid var(--accent)' }}
-                          >
-                            <span>{primaryLabel(concept.labels)}</span>
-                            <span style={{ opacity: 0.6 }}>{concept._count.nuggets}</span>
-                          </Link>
-                          {isOwner && (
-                            <button
-                              onClick={() => unlinkConcept(concept.id)}
-                              aria-label="Verknüpfung entfernen"
-                              className="w-5 h-5 rounded-full flex items-center justify-center"
-                              style={{ color: 'var(--muted)' }}
-                            >
-                              <X size={12} />
-                            </button>
-                          )}
-                        </div>
-                        {note && (
-                          <p className="text-xs mt-1" style={{ color: 'var(--muted)', lineHeight: '1.5' }}>
-                            {note}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-        </div>
-      )}
-
       {/* Length read-out above the text — characters · words · paragraphs. */}
       <TextStatsBar stats={countHtml(nugget.contentHtml)} className="pb-3" />
 
@@ -2789,7 +2387,6 @@ export default function NuggetDetailPage() {
       <DossierToc
         headings={tocHeadings}
         activeIndex={activeHeadingIdx}
-        meta={dossierMeta}
         glossaryCount={glossaryEntries.length}
         sidebarCollapsed={tocSidebarCollapsed}
         onToggleSidebar={toggleTocSidebar}
@@ -2886,82 +2483,64 @@ export default function NuggetDetailPage() {
         />
       )}
 
-      {/* Full glossary quick-browse modal (opened from TOC sidebar/drawer) */}
-      {glossaryModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
-          style={{ background: 'rgba(28,28,30,0.4)' }}
-          onClick={() => setGlossaryModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-xl rounded-2xl overflow-hidden flex flex-col"
-            style={{ background: 'var(--surface)', maxHeight: '80vh', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div
-              className="flex items-center justify-between gap-2 px-4 py-3 flex-shrink-0"
-              style={{ borderBottom: '1px solid var(--border)' }}
-            >
-              <h2 className="text-sm font-medium inline-flex items-center gap-2" style={{ color: 'var(--ink)' }}>
-                <BookMarked size={15} style={{ color: 'var(--glossary-underline)' }} />
-                Griechisch-Glossar ({glossaryEntries.length})
-              </h2>
-              <button onClick={() => setGlossaryModalOpen(false)} aria-label="Schließen" style={{ color: 'var(--muted)' }}>
-                <X size={18} />
-              </button>
-            </div>
-            <div className="px-4 py-2.5 flex-shrink-0" style={{ borderBottom: '1px solid var(--border)' }}>
-              <input
-                autoFocus
-                type="search"
-                value={glossaryFilter}
-                onChange={e => setGlossaryFilter(e.target.value)}
-                placeholder="Begriff, Transliteration oder Bedeutung filtern…"
-                className="w-full text-sm px-3 py-1.5 rounded-lg outline-none"
-                style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--ink)' }}
-              />
-            </div>
-            <div className="overflow-y-auto px-4 py-3 flex flex-col gap-2" style={{ overscrollBehavior: 'contain' }}>
-              {filteredGlossary.length === 0 ? (
-                <p className="text-sm text-center py-6" style={{ color: 'var(--muted)' }}>
-                  Kein passender Glossar-Eintrag.
-                </p>
-              ) : (
-                filteredGlossary.map(entry => (
-                  <div
-                    key={entry.id}
-                    className="rounded-xl px-3.5 py-2.5 flex flex-col gap-1"
-                    style={{
-                      background: 'var(--bg)',
-                      border: '1px solid var(--border)',
-                      fontFamily: "var(--font-greek), -apple-system, BlinkMacSystemFont, system-ui, var(--font-dm-sans), sans-serif",
-                    }}
-                  >
-                    <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                      <span className="text-base font-semibold" style={{ color: 'var(--ink)' }}>
-                        {entry.term}
-                      </span>
-                      {entry.transliteration && (
-                        <span className="text-xs italic" style={{ color: 'var(--quote-label)' }}>
-                          {entry.transliteration}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs leading-relaxed" style={{ color: 'var(--ink)' }}>
-                      {entry.meaning}
-                    </p>
-                    {entry.context && (
-                      <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                        {entry.context}
-                      </p>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Settings & actions bottom sheet (Leseschichten, Darstellung, Aktionen) */}
+      <NuggetSettingsSheet
+        open={viewOpen}
+        onClose={() => setViewOpen(false)}
+        nuggetId={nugget.id}
+        isOwner={isOwner}
+        pureText={pureText}
+        onTogglePureText={togglePureText}
+        hasVerses={hasVerses}
+        showVerses={showVerses}
+        onToggleVerses={toggleVerses}
+        annotationCount={annotations.length}
+        showAnnotationMarks={showAnnotationMarks}
+        onToggleAnnotationMarks={toggleAnnotationMarks}
+        glossaryCount={glossaryEntries.length}
+        showGlossary={showGlossary}
+        onToggleGlossary={toggleGlossary}
+        onOpenGlossaryModal={() => setGlossaryModalOpen(true)}
+        bibleRefCount={bibleRefCount}
+        showBibleRefs={showBibleRefs}
+        onToggleBibleRefs={toggleBibleRefs}
+        conceptLinkCount={conceptLinkCount}
+        showConceptLinks={showConceptLinks}
+        onToggleConceptLinks={toggleConceptLinks}
+        fontSize={fontSize}
+        onChangeFontSize={changeFontSize}
+        onResetFontSize={resetFontSize}
+        speech={speech}
+        onDelete={handleDelete}
+      />
+
+      {/* Details & Konzepte sheet (reachable from anywhere in the text) */}
+      <NuggetInfoSheet
+        open={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        nuggetId={nugget.id}
+        createdAt={nugget.createdAt}
+        analyzedAt={nugget.analyzedAt}
+        sourceUrl={nugget.sourceUrl}
+        sourceLabel={nugget.sourceLabel}
+        aiChatUrl={nugget.aiChatUrl}
+        tags={tags}
+        dossierMeta={dossierMeta}
+        concepts={concepts}
+        isOwner={isOwner}
+        analyzing={analyzing}
+        analyzeError={analyzeError}
+        onAnalyze={analyzeNugget}
+        onUnlinkConcept={unlinkConcept}
+        onConceptLinked={load}
+      />
+
+      {/* Full glossary quick-browse modal (opened from Settings or TOC) */}
+      <NuggetGlossaryModal
+        open={glossaryModalOpen}
+        onClose={() => setGlossaryModalOpen(false)}
+        entries={glossaryEntries}
+      />
 
       {/* Floating jump-to-end / jump-back button (keyed like the reader so a
           same-segment hop to another nugget resets any pending return jump). */}
@@ -3425,107 +3004,6 @@ export default function NuggetDetailPage() {
         </div>
       )}
 
-      {addConceptOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
-          style={{ background: 'rgba(28,28,30,0.4)' }}
-          onClick={() => setAddConceptOpen(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl overflow-hidden flex flex-col"
-            style={{ background: 'var(--surface)', maxHeight: '70vh', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div
-              className="flex items-center justify-between px-4 py-3 flex-shrink-0"
-              style={{ borderBottom: '1px solid var(--border)' }}
-            >
-              <h2 className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
-                Konzept verknüpfen
-              </h2>
-              <button onClick={() => setAddConceptOpen(false)} aria-label="Schließen" style={{ color: 'var(--muted)' }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div
-              className="overflow-y-auto px-3 py-3 flex flex-col gap-2"
-              style={{ overscrollBehavior: 'contain' }}
-            >
-              {pickedConcept ? (
-                /* Concept picked — the note is required and thesis-shaped, same
-                   contract as an AI-extracted edge (lib/concepts.ts). */
-                <>
-                  <p className="text-sm" style={{ color: 'var(--ink)' }}>
-                    Verknüpfung mit „{primaryLabel(pickedConcept.labels)}“ — was sagt DIESES Nugget dazu?
-                  </p>
-                  <textarea
-                    value={conceptNote}
-                    onChange={e => setConceptNote(e.target.value)}
-                    placeholder='Eine These, kein Themen-Schlagwort — z. B. „Sünde wird hier als Rechtsbegriff verhandelt, nicht als Zustand“'
-                    rows={3}
-                    className="text-sm px-3 py-2 rounded-lg resize-none"
-                    style={{ background: 'var(--warm)', color: 'var(--ink)', border: '1px solid var(--border)' }}
-                    autoFocus
-                  />
-                  <button
-                    onClick={linkConcept}
-                    disabled={!conceptNote.trim() || savingConcept}
-                    className="text-left text-sm px-3 py-2.5 rounded-lg transition-all active:scale-[0.99] disabled:opacity-50"
-                    style={{ background: 'var(--accent)', color: 'white' }}
-                  >
-                    {savingConcept ? 'Speichert…' : 'Verknüpfen'}
-                  </button>
-                  <button
-                    onClick={() => setPickedConcept(null)}
-                    className="text-sm px-3 py-2 rounded-lg"
-                    style={{ color: 'var(--muted)' }}
-                  >
-                    ← Zurück zur Auswahl
-                  </button>
-                </>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    value={conceptQuery}
-                    onChange={e => setConceptQuery(e.target.value)}
-                    placeholder="Konzept suchen…"
-                    className="text-sm px-3 py-2 rounded-lg flex-shrink-0"
-                    style={{ background: 'var(--warm)', color: 'var(--ink)', border: '1px solid var(--border)' }}
-                    autoFocus
-                  />
-                  {conceptCandidates === null ? (
-                    <p className="text-sm text-center py-6" style={{ color: 'var(--muted)' }}>
-                      Lädt…
-                    </p>
-                  ) : conceptMatches.length === 0 ? (
-                    <p className="text-sm text-center py-6" style={{ color: 'var(--muted)' }}>
-                      {conceptQuery.trim() ? 'Kein Treffer.' : 'Keine weiteren Konzepte.'}
-                    </p>
-                  ) : (
-                    conceptMatches.map(c => (
-                      <button
-                        key={c.id}
-                        onClick={() => setPickedConcept(c)}
-                        className="text-left px-3 py-2.5 rounded-lg flex items-center justify-between gap-2 transition-all active:scale-[0.99]"
-                        style={{ background: 'var(--warm)' }}
-                      >
-                        <span className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
-                          {primaryLabel(c.labels)}
-                        </span>
-                        <span className="text-xs flex-shrink-0" style={{ color: 'var(--muted)' }}>
-                          {c._count.nuggets}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </>
   )
 }

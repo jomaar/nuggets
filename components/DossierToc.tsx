@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
-import { ListTree, X, PanelLeftClose, PanelLeftOpen, Anchor, BookMarked, Sparkles } from 'lucide-react'
-import type { DossierMeta } from '@/lib/dossierMeta'
+import { useId, useRef } from 'react'
+import { ListTree, X, PanelLeftClose, PanelLeftOpen, BookMarked, Sparkles } from 'lucide-react'
+import { useModalDialog } from '@/components/useModalDialog'
 
 export interface DossierTocHeading {
   index: number
@@ -13,7 +13,6 @@ export interface DossierTocHeading {
 interface DossierTocProps {
   headings: DossierTocHeading[]
   activeIndex: number
-  meta: DossierMeta | null
   glossaryCount: number
   sidebarCollapsed: boolean
   onToggleSidebar: () => void
@@ -28,7 +27,6 @@ interface DossierTocProps {
 function TocContent({
   headings,
   activeIndex,
-  meta,
   glossaryCount,
   onSelectHeading,
   onOpenGlossaryList,
@@ -37,7 +35,6 @@ function TocContent({
 }: {
   headings: DossierTocHeading[]
   activeIndex: number
-  meta: DossierMeta | null
   glossaryCount: number
   onSelectHeading: (index: number) => void
   onOpenGlossaryList?: () => void
@@ -106,67 +103,25 @@ function TocContent({
           </span>
         </button>
       )}
-
-      {meta?.personalAnchors && meta.personalAnchors.length > 0 && (
-        <section className="pt-3" style={{ borderTop: '1px solid var(--border)' }}>
-          <h3
-            className="flex items-center gap-1.5 text-[10px] tracking-widest uppercase mb-2 px-1"
-            style={{ color: 'var(--muted)' }}
-          >
-            <Anchor size={11} />
-            Persönliche Anker
-          </h3>
-          <ul className="flex flex-col gap-1.5">
-            {meta.personalAnchors.map((anchor, i) => (
-              <li
-                key={i}
-                className="text-xs px-2.5 py-1.5 rounded-lg leading-snug"
-                style={{ background: 'var(--bg)', color: 'var(--ink)' }}
-              >
-                {anchor}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {meta?.corpusScope && meta.corpusScope.length > 0 && (
-        <section className="pt-3" style={{ borderTop: '1px solid var(--border)' }}>
-          <h3
-            className="text-[10px] tracking-widest uppercase mb-2 px-1"
-            style={{ color: 'var(--muted)' }}
-          >
-            Corpus-Umfang
-          </h3>
-          <ul className="flex flex-col gap-1">
-            {meta.corpusScope.map((scope, i) => (
-              <li
-                key={i}
-                className="text-[11px] px-1 leading-snug"
-                style={{ color: 'var(--muted)' }}
-              >
-                · {scope}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </div>
   )
 }
 
 /**
- * Automatic Table of Contents (H2/H3 + Scroll-Spy) + Dossier metadata view.
+ * Automatic Table of Contents (H2/H3 + Scroll-Spy).
+ *
+ * Dossier metadata (personal anchors, corpus scope) intentionally lives in
+ * `NuggetInfoSheet` only so the TOC stays a focused chapter navigator without
+ * duplicating metadata panels.
  *
  * - Wide screens (>= 1200px): calm, collapsible fixed left sidebar sitting in
  *   the margin outside the centered `max-w-2xl` reading column.
  * - Mobile / narrow / collapsed: native `<dialog>` navigation drawer with
- *   `showModal()`, backdrop click, Escape handling, and focus return.
+ *   `showModal()`, `closedby="any"` + Safari fallback, and scroll containment.
  */
 export default function DossierToc({
   headings,
   activeIndex,
-  meta,
   glossaryCount,
   sidebarCollapsed,
   onToggleSidebar,
@@ -177,17 +132,9 @@ export default function DossierToc({
   isOwner,
   onAskHeading,
 }: DossierTocProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
-
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (!dialog) return
-    if (drawerOpen) {
-      if (!dialog.open) dialog.showModal()
-    } else if (dialog.open) {
-      dialog.close()
-    }
-  }, [drawerOpen])
+  const titleId = useId()
+  const sheetRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useModalDialog(drawerOpen, onCloseDrawer, sheetRef)
 
   if (headings.length < 2) return null
 
@@ -243,7 +190,6 @@ export default function DossierToc({
             <TocContent
               headings={headings}
               activeIndex={activeIndex}
-              meta={meta}
               glossaryCount={glossaryCount}
               onSelectHeading={onSelectHeading}
               onOpenGlossaryList={onOpenGlossaryList}
@@ -258,24 +204,18 @@ export default function DossierToc({
       <dialog
         ref={dialogRef}
         className="dossier-toc-dialog no-print"
-        aria-label="Inhaltsverzeichnis"
-        onCancel={e => {
-          e.preventDefault()
-          onCloseDrawer()
-        }}
-        onClick={e => {
-          if (e.target === dialogRef.current) onCloseDrawer()
-        }}
+        aria-labelledby={titleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
       >
-        <div className="dossier-toc-sheet" onClick={e => e.stopPropagation()}>
+        <div ref={sheetRef} className="dossier-toc-sheet">
           <div
             className="flex items-center justify-between gap-2 px-4 py-3 flex-shrink-0"
             style={{ borderBottom: '1px solid var(--border)' }}
           >
-            <span className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+            <h1 id={titleId} className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--ink)' }}>
               <ListTree size={16} style={{ color: 'var(--accent)' }} />
               Inhaltsverzeichnis
-            </span>
+            </h1>
             <button
               type="button"
               autoFocus
@@ -290,7 +230,6 @@ export default function DossierToc({
           <TocContent
             headings={headings}
             activeIndex={activeIndex}
-            meta={meta}
             glossaryCount={glossaryCount}
             onSelectHeading={idx => {
               onCloseDrawer()
