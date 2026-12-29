@@ -34,11 +34,27 @@ export function isModelNotFoundError(error: unknown): boolean {
   )
 }
 
+/** Extract a short, safe human-readable detail from an Anthropic APIError without leaking raw JSON or secrets. */
+function extractAnthropicDetail(error: InstanceType<typeof Anthropic.APIError>): string {
+  const payload = error.error as { error?: { message?: unknown }; message?: unknown } | undefined
+  const raw =
+    (typeof payload?.error?.message === 'string' && payload.error.message) ||
+    (typeof payload?.message === 'string' && payload.message) ||
+    ''
+  const cleaned = raw.replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  return cleaned.length > 140 ? `${cleaned.slice(0, 137)}…` : cleaned
+}
+
 /**
  * User-facing (German) summary of an AI call failure. Anthropic disables the
  * API key itself when a workspace spend limit is hit — that surfaces as a
  * plain 401 "API key is invalid", indistinguishable from a truly bad key, so
  * both get the same actionable hint rather than a generic message.
+ *
+ * Also handles HTTP 400 (e.g. empty prepaid credit balance or context limit),
+ * 529 overloaded, connection/timeout failures, and non-Anthropic DB errors so
+ * the UI surfaces the real cause instead of an opaque fallback.
  */
 export function describeAiError(error: unknown): string {
   if (isModelNotFoundError(error)) {
@@ -52,6 +68,39 @@ export function describeAiError(error: unknown): string {
   }
   if (error instanceof Anthropic.RateLimitError) {
     return 'Rate-Limit erreicht — bitte in ein paar Minuten erneut versuchen.'
+  }
+  if (error instanceof Anthropic.APIConnectionTimeoutError) {
+    return 'Zeitüberschreitung bei der KI-Anfrage — bitte erneut versuchen.'
+  }
+  if (error instanceof Anthropic.APIConnectionError) {
+    return 'Verbindung zur Anthropic-API fehlgeschlagen (Netzwerkfehler).'
+  }
+  if (error instanceof Anthropic.BadRequestError) {
+    const detail = extractAnthropicDetail(error)
+    if (/credit balance is too low|insufficient.?credit|billing/i.test(detail)) {
+      return 'Anthropic-Guthaben aufgebraucht — bitte Credits in der Anthropic Console aufladen.'
+    }
+    if (/prompt is too long|too many tokens|maximum context length/i.test(detail)) {
+      return 'Der Text (inkl. Konzept-Liste) überschreitet das Kontext-Limit des KI-Modells.'
+    }
+    return detail
+      ? `KI-Anfrage abgelehnt (HTTP 400: ${detail}).`
+      : 'KI-Anfrage abgelehnt (HTTP 400).'
+  }
+  if (error instanceof Anthropic.APIError) {
+    const detail = extractAnthropicDetail(error)
+    if (error.status === 529 || /overloaded/i.test(detail)) {
+      return 'Anthropic ist gerade überlastet (529) — bitte in Kürze erneut versuchen.'
+    }
+    if (typeof error.status === 'number' && error.status >= 500) {
+      return `Anthropic-Serverfehler (HTTP ${error.status}) — bitte erneut versuchen.`
+    }
+    return detail
+      ? `KI-Anfrage fehlgeschlagen (HTTP ${error.status ?? '?'}: ${detail}).`
+      : `KI-Anfrage fehlgeschlagen (HTTP ${error.status ?? '?'}).`
+  }
+  if (error instanceof Error && error.name.startsWith('Prisma')) {
+    return 'KI-Antwort konnte nicht in der Datenbank gespeichert werden (siehe Server-Log).'
   }
   return 'KI-Anfrage fehlgeschlagen.'
 }

@@ -225,7 +225,7 @@ export async function extractAndLinkConcepts(
 
     const response = await anthropic.messages.create({
       model: CLAUDE_MODEL,
-      max_tokens: 4096,
+      max_tokens: reviseContent ? 8192 : 4096,
       system: systemPrompt,
       tools: [
         {
@@ -302,20 +302,78 @@ export async function extractAndLinkConcepts(
       messages: [{ role: 'user', content: userMessage }],
     })
 
+    if (response.stop_reason === 'max_tokens') {
+      console.error(`[concepts] nugget ${nuggetId}: response truncated at max_tokens`)
+      return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
+    }
+
     const toolUse = response.content.find(b => b.type === 'tool_use')
     if (!toolUse || toolUse.type !== 'tool_use') {
       console.error('[concepts] response had no tool_use block despite forced tool_choice')
       return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
     }
 
-    const result = toolUse.input as ClauseResult
-    // The model occasionally violates the schema despite forced tool use
-    // (non-array concept lists, new concepts without labels) — normalize
-    // instead of crashing mid-extraction.
-    result.existingConcepts = Array.isArray(result.existingConcepts) ? result.existingConcepts : []
-    result.newConcepts = Array.isArray(result.newConcepts)
-      ? result.newConcepts.filter(nc => Array.isArray(nc.labels) && nc.labels.length > 0)
-      : []
+    const rawResult = toolUse.input as Partial<ClauseResult>
+    const clampRelevance = (v: unknown) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0.1, v)) : 0.5
+
+    // Normalize defensively: models occasionally emit duplicate (language, term)
+    // labels within one new concept (which trips Prisma's @@unique constraint),
+    // omit `description`, or duplicate an existing concept ID.
+    const seenExistingIds = new Set<string>()
+    const normalizedExisting: ClauseResult['existingConcepts'] = []
+    if (Array.isArray(rawResult.existingConcepts)) {
+      for (const ec of rawResult.existingConcepts) {
+        if (!ec || typeof ec.id !== 'string' || !ec.id.trim() || seenExistingIds.has(ec.id)) continue
+        seenExistingIds.add(ec.id)
+        normalizedExisting.push({
+          id: ec.id,
+          relevance: clampRelevance(ec.relevance),
+          note: typeof ec.note === 'string' && ec.note.trim() ? ec.note.trim() : undefined,
+        })
+      }
+    }
+
+    const normalizedNew: ClauseResult['newConcepts'] = []
+    if (Array.isArray(rawResult.newConcepts)) {
+      for (const nc of rawResult.newConcepts) {
+        if (!nc || !Array.isArray(nc.labels)) continue
+        const seenLabels = new Set<string>()
+        const cleanLabels: { language: string; term: string }[] = []
+        for (const l of nc.labels) {
+          if (!l || typeof l.term !== 'string') continue
+          const term = l.term.trim()
+          const language = (typeof l.language === 'string' && l.language.trim() ? l.language.trim() : 'de').toLowerCase()
+          if (!term) continue
+          const dedupeKey = `${language}\u0000${term}`
+          if (seenLabels.has(dedupeKey)) continue
+          seenLabels.add(dedupeKey)
+          cleanLabels.push({ language, term })
+        }
+        if (cleanLabels.length === 0) continue
+        const description =
+          typeof nc.description === 'string' && nc.description.trim()
+            ? nc.description.trim()
+            : cleanLabels[0].term
+        normalizedNew.push({
+          description,
+          labels: cleanLabels,
+          relevance: clampRelevance(nc.relevance),
+          note: typeof nc.note === 'string' && nc.note.trim() ? nc.note.trim() : undefined,
+          whyNoExistingMatch: typeof nc.whyNoExistingMatch === 'string' ? nc.whyNoExistingMatch.trim() : undefined,
+        })
+      }
+    }
+
+    const result: ClauseResult = {
+      title: typeof rawResult.title === 'string' ? rawResult.title : '',
+      tags: Array.isArray(rawResult.tags) ? rawResult.tags.filter((t): t is string => typeof t === 'string') : [],
+      sourceUrl: typeof rawResult.sourceUrl === 'string' ? rawResult.sourceUrl : undefined,
+      sourceLabel: typeof rawResult.sourceLabel === 'string' ? rawResult.sourceLabel : undefined,
+      revisedContent: typeof rawResult.revisedContent === 'string' ? rawResult.revisedContent : undefined,
+      existingConcepts: normalizedExisting,
+      newConcepts: normalizedNew,
+    }
 
     // Persist token usage
     await prisma.nugget.update({
