@@ -5,6 +5,12 @@
 // markers never leak into contentPlain (search), contentMarkdown (AI projection) or
 // copied text, and the reading view can hide them via the `verses-hidden` class.
 
+import {
+  cleanElbHtml,
+  countElbBracketsInHtml,
+  shouldCleanElbBible,
+} from '@/lib/elberfelder'
+
 export interface BibleDetection {
   /** Translation code from a "(ELB03)"-style first line, if present. */
   translation: string | null
@@ -19,6 +25,8 @@ export interface BibleConversion {
   body: string
   chapterCount: number
   verseCount: number
+  /** Number of Elberfelder translator brackets automatically cleaned (0 for Greek/NA28). */
+  bracketsRemoved: number
 }
 
 /** "(ELB03)" → translation code line; short alphanumeric token in parentheses. */
@@ -207,7 +215,12 @@ export function convertBibleText(text: string): BibleConversion {
     }
   )
 
-  const body = '<p>' + out.join(' ').replace(/<\/sup>\s+/g, '</sup>') + '</p>'
+  let body = '<p>' + out.join(' ').replace(/<\/sup>\s+/g, '</sup>') + '</p>'
+  let bracketsRemoved = 0
+  if (shouldCleanElbBible(title, translation, body)) {
+    bracketsRemoved = countElbBracketsInHtml(body)
+    body = cleanElbHtml(body)
+  }
 
-  return { title, sourceLabel: translation, body, chapterCount, verseCount }
+  return { title, sourceLabel: translation, body, chapterCount, verseCount, bracketsRemoved }
 }

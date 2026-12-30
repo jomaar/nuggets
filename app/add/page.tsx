@@ -582,8 +582,11 @@ export default function AddPage() {
           {bibleConverted && (
             <p className="text-xs mb-2" style={{ color: 'var(--muted)' }}>
               📖 Umgewandelt: {bibleConverted.title || 'Bibelbuch'} ·{' '}
-              {bibleConverted.chapterCount} Kapitel · {bibleConverted.verseCount} Verse.
-              Die ✨ KI-Überarbeitung wurde deaktiviert, damit die Versmarker erhalten bleiben.
+              {bibleConverted.chapterCount} Kapitel · {bibleConverted.verseCount} Verse
+              {bibleConverted.bracketsRemoved > 0
+                ? ` · ${bibleConverted.bracketsRemoved} Elberfelder-Klammern entfernt`
+                : ''}
+              . Die ✨ KI-Überarbeitung wurde deaktiviert, damit die Versmarker erhalten bleiben.
             </p>
           )}
           {!preview ? (

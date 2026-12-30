@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { normalizeToHtml, htmlToMarkdown, htmlToPlain, fallbackTitle } from '@/lib/content'
+import { cleanElbHtml, shouldCleanElbBible } from '@/lib/elberfelder'
 import { parseMarkdownFrontmatter, sanitizeDossierMeta } from '@/lib/dossierMeta'
 import { extractAndLinkConcepts } from '@/lib/concepts'
 import { reindexNugget } from '@/lib/knowledgeUnits'
@@ -88,7 +89,15 @@ export async function POST(req: NextRequest) {
     sanitizeDossierMeta(dossierMetaInput) ?? frontmatter?.meta ?? null
 
   const contentForHtml = frontmatter?.hasFrontmatter ? frontmatter.body : rawContent
-  const contentHtml     = normalizeToHtml(contentForHtml)
+  let contentHtml = normalizeToHtml(contentForHtml)
+  // Automatically strip Elberfelder translator brackets `[...]` on German Bible
+  // book imports (never touches Greek/NA28 text-critical brackets or non-Bible nuggets).
+  if (
+    contentHtml.includes('data-verse=') &&
+    shouldCleanElbBible(resolvedTitle, typeof sourceLabel === 'string' ? sourceLabel : null, contentHtml)
+  ) {
+    contentHtml = cleanElbHtml(contentHtml)
+  }
   const derivedMarkdown = htmlToMarkdown(contentHtml)
   const contentPlain    = htmlToPlain(contentHtml)
 
