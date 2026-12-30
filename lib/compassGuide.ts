@@ -102,11 +102,11 @@ export const ROUTE_GUIDES: Record<CompassRouteKey, CompassRouteGuide> = {
       {
         id: 'mark-select',
         badge: 'Text markieren',
-        title: '12er-Farbsystem, Kommentar & Naheliegendes',
-        summary: 'Markiere ein Wort oder einen Satz: Oben färbst du Aussagen (Highlight), unten Sprache/Wortlaut (Unterstreichung) — plus Kommentar, Deep-Link oder „Naheliegendes“.',
-        how: 'Wort doppeltippen/markieren → Farbe, Sprechblase, Radar (Naheliegendes) oder 🔗 Link wählen.',
+        title: 'Farbsystem, ✨ Markier-Coach & Kommentar',
+        summary: 'Markiere eine Stelle: Jede Farbe zeigt jetzt direkt ihr Kurz-Etikett (Highlight = Aussage, Linie = Wortlaut). Unsicher? Tippe unten im Auswahlmenü auf ✨ Markier-Coach für einen konkreten Vorschlag mit Begründung & 1-Klick-Anwenden.',
+        how: 'Text markieren → Farbe wählen oder ✨ Markier-Coach für Training on the Job antippen.',
         spotlightSelector: '[aria-label="Markierungen"]',
-        spotlightHint: 'Alle Markierungen & Farblegende dieses Nuggets',
+        spotlightHint: 'Alle Markierungen, Vorlagen & Farblegende dieses Nuggets',
       },
       {
         id: 'overlays',
@@ -567,5 +567,132 @@ export const PLAYBOOKS: PlaybookWorkflow[] = [
         trigger: 'quick-search',
       },
     ],
+  },
+  {
+    id: 'consistent-marks',
+    badge: 'Konsistent markieren',
+    title: 'In 3 Gewohnheiten zu einem konsistenten Wissensnetz',
+    goal: 'Markierungen so setzen, dass Denkspuren quer über Bibelbücher und Dossiers sauber zusammenpassen.',
+    steps: [
+      {
+        label: '1. Nur 4 Kernfarben nutzen',
+        detail: 'Gelb (Kern/Wort), Grün (Zusage/Gebot), Pink (Gegen/Warnung) und Blau (Aufbau/Logik) decken ~90 % aller Stellen ab. Orange nur für Beleg/Zitat, Lila nur für offene Fragen.',
+      },
+      {
+        label: '2. Pro Abschnitt max. 1 Highlight + 1–2 Linien',
+        detail: 'Highlight (Fläche) nur für die tragende Aussage; Unterstreichung (Linie) für einzelne Signalwörter („denn“, „darum“, „nicht … sondern“, Imperative, Leitwörter).',
+      },
+      {
+        label: '3. Bei Unsicherheit den ✨ Markier-Coach fragen',
+        detail: 'Stelle im Bibelbuch markieren → unten im Menü „✨ Markier-Coach“ antippen → Begründung lesen, lernen und Vorschlag mit 1 Klick übernehmen.',
+      },
+    ],
+  },
+]
+
+export interface MarkDecisionGuideItem {
+  color: 'yellow' | 'green' | 'pink' | 'blue' | 'orange' | 'purple'
+  tier: 'core' | 'extra'
+  question: string
+  dimName: string
+  bibleLabelHl: string
+  bibleLabelUl: string
+  hlWhen: string
+  ulWhen: string
+  exampleRef: string
+  exampleText: string
+  exampleWhy: string
+  watchOut: string
+}
+
+/**
+ * Interactive "Was hast du vor dir?" decision guide for the Knowledge Compass
+ * ("Farbsystem" tab). Ordered with the 4 high-frequency core colours first so
+ * readers start simple instead of getting paralyzed by 12 slots.
+ */
+export const MARK_DECISION_GUIDE: MarkDecisionGuideItem[] = [
+  {
+    color: 'yellow',
+    tier: 'core',
+    question: 'Kernaussage oder Leitwort?',
+    dimName: 'Kern',
+    bibleLabelHl: 'Kern',
+    bibleLabelUl: 'Wort',
+    hlWhen: 'Der eine tragende Hauptsatz, ohne den der Abschnitt zusammenfällt.',
+    ulWhen: 'Das zentrale Schlüssel- oder Leitwort (z. B. ἀγάπη, πίστις, Gnade).',
+    exampleRef: '1. Tim 1,5',
+    exampleText: 'Das Ziel der Unterweisung aber ist Liebe aus reinem Herzen.',
+    exampleWhy: 'Den Kernsatz gelb highlighten — oder noch sparsamer nur „Liebe“ gelb unterstreichen, wenn du das Leitwort verfolgst.',
+    watchOut: 'Nicht ganze Absätze gelb einfärben — sonst verliert „Kern“ in Denkspuren seinen Fokus.',
+  },
+  {
+    color: 'green',
+    tier: 'core',
+    question: 'Zusage (Indikativ) oder Gebot (Imperativ)?',
+    dimName: 'Folge',
+    bibleLabelHl: 'Zusage',
+    bibleLabelUl: 'Gebot',
+    hlWhen: 'Was in Christus gilt, zugesagt oder bejaht wird (Heilszusage, Indikativ, Positiv-Pol).',
+    ulWhen: 'Was daraus folgt: ein konkreter Imperativ, eine Mahnung oder Handlungsaufforderung.',
+    exampleRef: '1. Tim 1,15 · 6,12',
+    exampleText: 'Christus Jesus ist in die Welt gekommen, die Sünder zu retten … Kämpfe den guten Kampf des Glaubens!',
+    exampleWhy: 'Highlight = Indikativ (was gilt), Linie = Imperativ (was folgt). So siehst du das paulinische Gefälle auf einen Blick!',
+    watchOut: 'Wenn eine Aussage primär das Hauptthema trägt (nicht speziell Zusage/Folge), nimm lieber Gelb.',
+  },
+  {
+    color: 'pink',
+    tier: 'core',
+    question: 'Kontrast, Abgrenzung oder Warnung?',
+    dimName: 'Gegen',
+    bibleLabelHl: 'Warnung',
+    bibleLabelUl: 'Nicht',
+    hlWhen: 'Wogegen der Text steht: Irrlehre, Warnung, falscher Weg oder Gegenposition.',
+    ulWhen: 'Das sprachliche Kontrastsignal: „nicht … sondern“, „aber“, οὐ, μή, ἀλλά.',
+    exampleRef: '1. Tim 1,9',
+    exampleText: '… dass das Gesetz nicht für den Gerechten bestimmt ist, sondern für Gesetzlose.',
+    exampleWhy: 'Ganze Abgrenzung pink highlighten — oder gezielt „nicht … sondern“ pink unterstreichen, um den Kontrast zu sehen.',
+    watchOut: 'Pink heißt nicht automatisch „böse“ — es markiert schlicht die Gegenfolie, vor der der Text argumentiert.',
+  },
+  {
+    color: 'blue',
+    tier: 'core',
+    question: 'Gedankengang, Struktur oder Konnektor?',
+    dimName: 'Aufbau',
+    bibleLabelHl: 'Aufbau',
+    bibleLabelUl: 'Logik',
+    hlWhen: 'Ein Wendepunkt, Übergang oder eine klare Gliederungsaussage im Argument.',
+    ulWhen: 'Ein logisches Scharnierwort: „denn“ (γάρ), „darum“ (οὖν), „wenn“, „damit“, „deshalb“.',
+    exampleRef: '1. Tim 2,1',
+    exampleText: 'So ermahne ich nun vor allen Dingen, dass man Bitten … darbringe.',
+    exampleWhy: 'Ein blau unterstrichenes „nun“ (οὖν) zeigt sofort: Hier schaltet Paulus von Diagnose auf Konsequenz um.',
+    watchOut: 'Bei „denn“/„darum“ reicht fast immer die blaue Unterstreichung — nur selten braucht es ein blaues Highlight.',
+  },
+  {
+    color: 'orange',
+    tier: 'extra',
+    question: 'Begründung, Schriftzitat oder Beleg?',
+    dimName: 'Grund',
+    bibleLabelHl: 'Grund',
+    bibleLabelUl: 'Zitat',
+    hlWhen: 'Womit eine Aussage begründet wird: AT-Schriftbezug, Zeugenbeleg oder Wortbedeutung.',
+    ulWhen: 'Die Einleitungsformel: „denn es steht geschrieben“, „die Schrift sagt“, „glaubwürdig ist das Wort“.',
+    exampleRef: '1. Tim 5,18',
+    exampleText: 'Denn die Schrift sagt: „Du sollst dem Ochsen, der da drischt, das Maul nicht verbinden.“',
+    exampleWhy: '„Denn die Schrift sagt“ orange unterstreichen, das eigentliche AT-Zitat orange highlighten.',
+    watchOut: 'Nur bei echtem Beleg/Zitat einsetzen — für normale „denn“-Logik genügt Blau.',
+  },
+  {
+    color: 'purple',
+    tier: 'extra',
+    question: 'Offene Frage oder eigener Gedanke?',
+    dimName: 'Ich',
+    bibleLabelHl: 'Ich',
+    bibleLabelUl: 'Frage',
+    hlWhen: 'In eigenen Notizen/Dossiers: deine persönliche Hypothese oder Bewertung.',
+    ulWhen: 'In Bibel- & Fremdtexten: ein rätselhaftes Wort, eine Spannung, etwas zum Nachprüfen.',
+    exampleRef: '1. Tim 2,15',
+    exampleText: 'Sie wird aber gerettet werden durch das Kindergebären …',
+    exampleWhy: 'Hier lila unterstreichen (= „Offene Frage / prüfen“) und deine Gedanken als Kommentar anheften.',
+    watchOut: 'In Bibelbüchern deine eigenen Gedanken lieber als Kommentar (💬) festhalten statt als lila Highlight!',
   },
 ]

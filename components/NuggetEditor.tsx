@@ -21,8 +21,20 @@ import MermaidCodeBlock from './MermaidCodeBlock'
 import AiReworkPopup from './AiReworkPopup'
 import {
   HIGHLIGHT_PALETTE, UNDERLINE_PALETTE,
-  markLabel, hasMarkLabel, type MarkScheme,
+  markLabel, hasMarkLabel, defaultShortMarkLabel,
+  type MarkKind, type MarkScheme,
 } from '@/lib/marking'
+import { findQuoteOffsetInSelection } from '@/lib/markCoach'
+
+/** Payload passed to the reading-view AI "Markier-Coach" when the user selects a passage. */
+export interface MarkCoachTarget {
+  selectedText: string
+  surroundingText: string
+  from: number
+  to: number
+  /** Programmatically apply a suggested Highlight or Underline inside the captured selection range. */
+  applyMark: (quote: string, kind: MarkKind, color: string) => boolean
+}
 
 interface NuggetEditorProps {
   /** Current content as HTML (canonical format). */
@@ -56,6 +68,12 @@ interface NuggetEditorProps {
    * Kommentar+Link, no headroom left; row 1 carries no action buttons yet.
    */
   onNearby?: () => void
+  /**
+   * Opt-in: show a contextual "✨ Markier-Coach" action below the swatch rows
+   * (owner reading view only) for Training-on-the-Job colour/style advice with
+   * 1-click application back into ProseMirror.
+   */
+  onMarkCoach?: (target: MarkCoachTarget) => void
   /**
    * false hides BOTH swatch rows — used by Peek-Tabs (Spinnennetz Stufe 2),
    * which are read + reference-jump only, no marking/highlighting a nugget
@@ -154,6 +172,7 @@ export default function NuggetEditor({
   enableAiRework = false,
   onComment,
   onNearby,
+  onMarkCoach,
   enableMarking = true,
   onCopyInternalLink,
   onCopyExternalLink,
@@ -324,6 +343,72 @@ export default function NuggetEditor({
     window.getSelection()?.removeAllRanges()
   }
 
+  /**
+   * Launch the contextual "Markier-Coach" for the current selection. Captures
+   * the ProseMirror range `{ from, to }` plus surrounding context and supplies
+   * a safe `applyMark(quote, kind, color)` closure that maps any exact substring
+   * back to ProseMirror positions (handling `<sup data-verse>` atoms cleanly).
+   */
+  const triggerMarkCoach = () => {
+    if (!editor || !onMarkCoach) return
+    const { from, to } = editor.state.selection
+    if (from === to) return
+    const doc = editor.state.doc
+    const selectedText = doc.textBetween(from, to, ' ').trim()
+    if (!selectedText) return
+    const ctxFrom = Math.max(1, from - 260)
+    const ctxTo = Math.min(doc.content.size, to + 260)
+    const surroundingText = doc.textBetween(ctxFrom, ctxTo, ' ').trim()
+
+    const applyMark = (quote: string, kind: MarkKind, color: string): boolean => {
+      const liveEditor = editorRef.current
+      if (!liveEditor) return false
+      const liveDoc = liveEditor.state.doc
+      const safeFrom = Math.max(0, Math.min(from, liveDoc.content.size))
+      const safeTo = Math.max(safeFrom, Math.min(to, liveDoc.content.size))
+
+      // Build a char-to-ProseMirror-position map over every text node inside [safeFrom, safeTo]
+      const chars: string[] = []
+      const pmPositions: number[] = []
+      let lastBlockParent: unknown = null
+      liveDoc.nodesBetween(safeFrom, safeTo, (node, pos, parent) => {
+        if (!node.isText || !node.text) return
+        if (lastBlockParent !== null && parent !== lastBlockParent && chars.length > 0 && chars[chars.length - 1] !== ' ') {
+          chars.push(' ')
+          pmPositions.push(pos)
+        }
+        lastBlockParent = parent
+        const startOffset = Math.max(0, safeFrom - pos)
+        const endOffset = Math.min(node.text.length, safeTo - pos)
+        for (let i = startOffset; i < endOffset; i++) {
+          chars.push(node.text[i])
+          pmPositions.push(pos + i)
+        }
+      })
+
+      const rangeText = chars.join('')
+      const found = findQuoteOffsetInSelection(rangeText, quote)
+      if (!found || found.end <= found.start) return false
+      const pmFrom = pmPositions[found.start]
+      const pmLast = pmPositions[found.end - 1]
+      if (pmFrom === undefined || pmLast === undefined) return false
+      const pmTo = pmLast + 1
+
+      const chain = liveEditor.chain().setTextSelection({ from: pmFrom, to: pmTo })
+      if (kind === 'hl') {
+        chain.setHighlight({ color })
+      } else {
+        chain.setMark('underline', { color })
+      }
+      chain.setTextSelection(pmTo).run()
+      return true
+    }
+
+    onMarkCoach({ selectedText, surroundingText, from, to, applyMark })
+    editor.chain().setTextSelection(to).run()
+    window.getSelection()?.removeAllRanges()
+  }
+
   /** Whether the selection menu offers deep links at all (reading view). */
   const hasLinkActions = Boolean(onCopyInternalLink || onCopyExternalLink)
 
@@ -402,11 +487,6 @@ export default function NuggetEditor({
   const activeColumnAlign = editor?.isActive('tableHeader')
     ? editor.getAttributes('tableHeader').align
     : editor?.getAttributes('tableCell').align
-
-  // Whether a swatch row contains any custom-named colour (label slots are
-  // rendered row-wide so the swatches stay on one baseline).
-  const hlRowNamed = HIGHLIGHT_PALETTE.some(c => hasMarkLabel(markScheme, 'hl', c.name))
-  const ulRowNamed = UNDERLINE_PALETTE.some(c => hasMarkLabel(markScheme, 'ul', c.name))
 
   /**
    * BubbleMenu re-dispatches a transaction whenever appendTo/getReferencedVirtualElement/
@@ -542,19 +622,21 @@ export default function NuggetEditor({
                 chain into a fresh search. */}
             <div className="highlight-menu-row">
               {enableMarking && HIGHLIGHT_PALETTE.map((color) => {
-                const label = markLabel(markScheme, 'hl', color.name)
                 const named = hasMarkLabel(markScheme, 'hl', color.name)
+                const shortLabel = named
+                  ? markLabel(markScheme, 'hl', color.name)
+                  : defaultShortMarkLabel('hl', color.name)
                 return (
                   <div key={color.name} className="swatch-cell">
                     <button
                       type="button"
                       className="highlight-swatch"
                       style={{ background: color.cssVar }}
-                      aria-label={`Markieren: ${label}`}
-                      title={label}
+                      aria-label={`Markieren: ${shortLabel}`}
+                      title={shortLabel}
                       onClick={() => applyHighlight(color.name)}
                     />
-                    {hlRowNamed && <span className="swatch-label">{named ? label : '\u00a0'}</span>}
+                    <span className="swatch-label">{shortLabel}</span>
                   </div>
                 )
               })}
@@ -569,7 +651,7 @@ export default function NuggetEditor({
                   >
                     ✕
                   </button>
-                  {hlRowNamed && <span className="swatch-label">{'\u00a0'}</span>}
+                  <span className="swatch-label">{'\u00a0'}</span>
                 </div>
               )}
               {onNearby && (
@@ -583,26 +665,28 @@ export default function NuggetEditor({
                   >
                     <Radar size={22} />
                   </button>
-                  {hlRowNamed && <span className="swatch-label">{'\u00a0'}</span>}
+                  <span className="swatch-label">{'\u00a0'}</span>
                 </div>
               )}
             </div>
             {/* Row 2: underline colours (swatch = thick colour bar at the base). */}
             <div className="highlight-menu-row">
               {enableMarking && UNDERLINE_PALETTE.map((color) => {
-                const label = markLabel(markScheme, 'ul', color.name)
                 const named = hasMarkLabel(markScheme, 'ul', color.name)
+                const shortLabel = named
+                  ? markLabel(markScheme, 'ul', color.name)
+                  : defaultShortMarkLabel('ul', color.name)
                 return (
                   <div key={color.name} className="swatch-cell">
                     <button
                       type="button"
                       className="underline-swatch"
                       style={{ boxShadow: `inset 0 -0.34rem 0 ${color.cssVar}` }}
-                      aria-label={`Unterstreichen: ${label}`}
-                      title={label}
+                      aria-label={`Unterstreichen: ${shortLabel}`}
+                      title={shortLabel}
                       onClick={() => applyUnderline(color.name)}
                     />
-                    {ulRowNamed && <span className="swatch-label">{named ? label : '\u00a0'}</span>}
+                    <span className="swatch-label">{shortLabel}</span>
                   </div>
                 )
               })}
@@ -618,7 +702,7 @@ export default function NuggetEditor({
                   >
                     <MessageSquarePlus size={22} />
                   </button>
-                  {ulRowNamed && <span className="swatch-label">{'\u00a0'}</span>}
+                  <span className="swatch-label">{'\u00a0'}</span>
                 </div>
               )}
               {/* Reading view only: copy a link to the selected spot. Works on
@@ -635,7 +719,7 @@ export default function NuggetEditor({
                   >
                     {linkCopiedKind ? <Check size={22} /> : <Link2 size={22} />}
                   </button>
-                  {ulRowNamed && <span className="swatch-label">{'\u00a0'}</span>}
+                  <span className="swatch-label">{'\u00a0'}</span>
                 </div>
               )}
               {/* Edit view only: rework the selected passage with the AI. */}
@@ -650,10 +734,22 @@ export default function NuggetEditor({
                   >
                     <Sparkles size={22} />
                   </button>
-                  {ulRowNamed && <span className="swatch-label">{'\u00a0'}</span>}
+                  <span className="swatch-label">{'\u00a0'}</span>
                 </div>
               )}
             </div>
+            {/* Slim full-width footer row (owner reading view): contextual AI Markier-Coach.
+                Lives on its own row so the 375px horizontal budget of rows 1 & 2 is untouched. */}
+            {enableMarking && onMarkCoach && !editor.isEditable && (
+              <button
+                type="button"
+                className="highlight-coach-btn"
+                onClick={triggerMarkCoach}
+              >
+                <Sparkles size={13} />
+                <span>Markier-Coach · KI-Vorschlag für diese Stelle</span>
+              </button>
+            )}
             </>)}
           </div>
         </BubbleMenu>

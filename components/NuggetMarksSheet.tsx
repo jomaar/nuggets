@@ -1,8 +1,9 @@
 'use client'
 
 import { useCallback, useId, useRef, useState } from 'react'
-import { ArrowLeft, BookOpen, Check, Eye, EyeOff, Link2, Save, Share2, X } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, Compass, Eye, EyeOff, Link2, Save, Share2, X } from 'lucide-react'
 import { useModalDialog } from '@/components/useModalDialog'
+import { openKnowledgeCompass } from '@/components/KnowledgeCompass'
 import type { LinkKind } from '@/lib/bookmarkLink'
 import {
   HIGHLIGHT_PALETTE, UNDERLINE_PALETTE, MARK_LABEL_MAX,
@@ -327,6 +328,19 @@ export default function NuggetMarksSheet({
                     >
                       {activeTemplate ? activeTemplate.name : 'Keine Vorlage'}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClose()
+                        requestAnimationFrame(() => openKnowledgeCompass('marks'))
+                      }}
+                      aria-label="Farbsystem-Guide öffnen"
+                      title="Wie markiere ich konsistent? (Farbsystem-Guide)"
+                      className="flex items-center justify-center p-1.5 rounded-lg flex-shrink-0"
+                      style={{ color: 'var(--accent)', border: '1px solid var(--border)' }}
+                    >
+                      <Compass size={15} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setGlossaryOpen(o => !o)}

@@ -3,16 +3,16 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
-  Compass, X, Sparkles, ArrowRight, Crosshair, Layers, Route, CheckCircle2, AlertCircle, Search,
+  Compass, X, Sparkles, ArrowRight, Crosshair, Layers, Route, CheckCircle2, AlertCircle, Search, Palette,
 } from 'lucide-react'
 import {
-  ROUTE_GUIDES, CYCLE_STAGES, PLAYBOOKS, resolveCompassRoute,
-  type CycleStage,
+  ROUTE_GUIDES, CYCLE_STAGES, PLAYBOOKS, MARK_DECISION_GUIDE, resolveCompassRoute,
+  type CycleStage, type MarkDecisionGuideItem,
 } from '@/lib/compassGuide'
 import { MARK_DIMENSIONS, markColorVar } from '@/lib/marking'
 import { openQuickSearch } from '@/components/QuickSearchModal'
 
-type CompassTab = 'context' | 'map' | 'playbooks'
+type CompassTab = 'context' | 'marks' | 'map' | 'playbooks'
 
 const OPEN_EVENT = 'nuggets:open-compass'
 
@@ -212,6 +212,7 @@ export default function KnowledgeCompass() {
   const [tab, setTab] = useState<CompassTab>('context')
   const [activeStageId, setActiveStageId] = useState<CycleStage['id']>('structure')
   const [activePlaybookId, setActivePlaybookId] = useState<string>('old-nuggets')
+  const [activeMarkColor, setActiveMarkColor] = useState<MarkDecisionGuideItem['color']>('yellow')
   const [snapshot, setSnapshot] = useState<LiveNuggetSnapshot | null>(null)
   const [spotlightToast, setSpotlightToast] = useState<string | null>(null)
   const spotlightTimerRef = useRef<number>(0)
@@ -221,6 +222,8 @@ export default function KnowledgeCompass() {
   const routeGuide = ROUTE_GUIDES[routeKey]
   const activeStage = CYCLE_STAGES.find(s => s.id === activeStageId) ?? CYCLE_STAGES[0]
   const activePlaybook = PLAYBOOKS.find(p => p.id === activePlaybookId) ?? PLAYBOOKS[0]
+  const activeMarkGuide =
+    MARK_DECISION_GUIDE.find(m => m.color === activeMarkColor) ?? MARK_DECISION_GUIDE[0]
 
   const openModal = useCallback((preferredTab?: CompassTab) => {
     setSnapshot(pathname?.startsWith('/nugget/') ? readLiveNuggetSnapshot() : null)
@@ -433,16 +436,22 @@ export default function KnowledgeCompass() {
             </div>
           </div>
 
-          {/* 3-Tab Switcher */}
+          {/* 4-Tab Switcher — single-row horizontal scroll on narrow screens,
+              non-colour underline indicator via aria-selected (Modern Web Guidance). */}
           <div
-            className="flex gap-1.5 px-4 sm:px-5 py-2.5 flex-shrink-0"
-            style={{ background: 'var(--bg)', borderBottom: '1px solid var(--border)' }}
+            className="flex gap-1.5 px-4 sm:px-5 py-2.5 flex-shrink-0 overflow-x-auto"
+            style={{
+              background: 'var(--bg)',
+              borderBottom: '1px solid var(--border)',
+              scrollSnapType: 'inline proximity',
+            }}
             role="tablist"
             aria-label="Kompass-Ansichten"
           >
             {(
               [
                 { id: 'context', label: 'Hier & Jetzt', Icon: Sparkles },
+                { id: 'marks', label: 'Farbsystem', Icon: Palette },
                 { id: 'map', label: 'Wissensnetz', Icon: Layers },
                 { id: 'playbooks', label: 'Spielzüge', Icon: Route },
               ] as const
@@ -451,15 +460,26 @@ export default function KnowledgeCompass() {
               return (
                 <button
                   key={id}
+                  id={`compass-tab-${id}`}
                   type="button"
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(id)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 rounded-xl transition-colors"
+                  className="flex-none sm:flex-1 relative inline-flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 rounded-xl transition-colors whitespace-nowrap"
                   style={
                     active
-                      ? { background: 'var(--accent)', color: '#fff' }
-                      : { background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--border)' }
+                      ? {
+                          background: 'var(--accent)',
+                          color: '#fff',
+                          borderBottom: '2.5px solid var(--ink)',
+                          scrollSnapAlign: 'start',
+                        }
+                      : {
+                          background: 'var(--surface)',
+                          color: 'var(--muted)',
+                          border: '1px solid var(--border)',
+                          scrollSnapAlign: 'start',
+                        }
                   }
                 >
                   <Icon size={14} />
@@ -591,7 +611,205 @@ export default function KnowledgeCompass() {
               </>
             )}
 
-            {/* TAB 2: INTERACTIVE 5-STAGE KNOWLEDGE WEB MAP */}
+            {/* TAB 2: INTERACTIVE MARKING & COLOUR SYSTEM GUIDE */}
+            {tab === 'marks' && (
+              <div role="tabpanel" aria-labelledby="compass-tab-marks" className="flex flex-col gap-3.5">
+                {/* The 2-Question Golden Rule */}
+                <div
+                  className="rounded-2xl p-3.5 flex flex-col gap-2"
+                  style={{ background: 'var(--accent-tint)', border: '1px solid var(--accent)' }}
+                >
+                  <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                    Die 2-Fragen-Regel — statt 12 Farben auswendig lernen
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div
+                      className="rounded-xl p-2.5"
+                      style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                    >
+                      <p className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
+                        1. Stil = Ebene
+                      </p>
+                      <p className="text-[11px] leading-relaxed mt-0.5" style={{ color: 'var(--muted)' }}>
+                        <strong style={{ color: 'var(--ink)' }}>Highlight</strong> (Fläche) = ganzer Gedanke / Aussage.{' '}
+                        <strong style={{ color: 'var(--ink)' }}>Linie</strong> (Unterstrich) = einzelnes Wort / Signal / Grammatik.
+                      </p>
+                    </div>
+                    <div
+                      className="rounded-xl p-2.5"
+                      style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                    >
+                      <p className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
+                        2. Farbe = Rolle (immer gleich!)
+                      </p>
+                      <p className="text-[11px] leading-relaxed mt-0.5" style={{ color: 'var(--muted)' }}>
+                        Starte mit den <strong style={{ color: 'var(--ink)' }}>4 Kernfarben</strong> (Gelb · Grün · Pink · Blau).
+                        Vorlagen ändern nur Etiketten — die Farbe bleibt im ganzen Wissensnetz konsistent.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Interactive "Was hast du vor dir?" Selector */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                      Was hast du gerade vor dir? (Antippen)
+                    </span>
+                    <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                      ★ = 4 Kernfarben für 90 % aller Stellen
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {MARK_DECISION_GUIDE.map(item => {
+                      const selected = item.color === activeMarkGuide.color
+                      return (
+                        <button
+                          key={item.color}
+                          type="button"
+                          onClick={() => setActiveMarkColor(item.color)}
+                          aria-pressed={selected}
+                          className="text-left px-2.5 py-2 rounded-xl flex items-center gap-2 transition-all active:scale-[0.98]"
+                          style={
+                            selected
+                              ? { background: 'var(--surface)', border: '2px solid var(--accent)' }
+                              : { background: 'var(--bg)', border: '1px solid var(--border)' }
+                          }
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full flex-shrink-0"
+                            style={{
+                              background: markColorVar('hl', item.color),
+                              boxShadow: `inset 0 -4px 0 ${markColorVar('ul', item.color)}`,
+                              border: '1px solid var(--swatch-border)',
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <span className="block text-xs font-semibold leading-tight truncate" style={{ color: 'var(--ink)' }}>
+                              {item.tier === 'core' ? '★ ' : ''}{item.bibleLabelHl} / {item.bibleLabelUl}
+                            </span>
+                            <span className="block text-[10px] truncate" style={{ color: 'var(--muted)' }}>
+                              {item.question}
+                            </span>
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Inspector Card for Selected Colour */}
+                <div
+                  className="rounded-2xl p-3.5 flex flex-col gap-2.5"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="w-3.5 h-3.5 rounded-full"
+                        style={{
+                          background: markColorVar('hl', activeMarkGuide.color),
+                          border: '1px solid var(--swatch-border)',
+                        }}
+                      />
+                      <h4 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                        Dimension „{activeMarkGuide.dimName}“ ({activeMarkGuide.bibleLabelHl} · {activeMarkGuide.bibleLabelUl})
+                      </h4>
+                    </div>
+                    <span
+                      className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full"
+                      style={{
+                        background: activeMarkGuide.tier === 'core' ? 'var(--accent-tint)' : 'var(--surface)',
+                        color: activeMarkGuide.tier === 'core' ? 'var(--accent)' : 'var(--muted)',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      {activeMarkGuide.tier === 'core' ? 'Kernfarbe' : 'Bei Bedarf'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="rounded-xl p-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                      <span
+                        className="inline-block text-[11px] font-semibold px-1.5 py-0.5 rounded"
+                        style={{ background: markColorVar('hl', activeMarkGuide.color), color: 'var(--ink)' }}
+                      >
+                        Highlight: {activeMarkGuide.bibleLabelHl}
+                      </span>
+                      <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
+                        {activeMarkGuide.hlWhen}
+                      </p>
+                    </div>
+                    <div className="rounded-xl p-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                      <span
+                        className="inline-block text-[11px] font-semibold"
+                        style={{
+                          color: 'var(--ink)',
+                          textDecoration: 'underline',
+                          textDecorationColor: markColorVar('ul', activeMarkGuide.color),
+                          textDecorationThickness: '2.5px',
+                          textUnderlineOffset: '3px',
+                        }}
+                      >
+                        Linie: {activeMarkGuide.bibleLabelUl}
+                      </span>
+                      <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
+                        {activeMarkGuide.ulWhen}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl p-2.5 flex flex-col gap-1" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--accent)' }}>
+                      Bibel-Beispiel ({activeMarkGuide.exampleRef})
+                    </span>
+                    <p className="text-xs italic" style={{ color: 'var(--ink)' }}>
+                      „{activeMarkGuide.exampleText}“
+                    </p>
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                      {activeMarkGuide.exampleWhy}
+                    </p>
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                    <strong style={{ color: 'var(--ink)' }}>Typischer Stolperstein: </strong>
+                    {activeMarkGuide.watchOut}
+                  </p>
+                </div>
+
+                {/* Live Mini Demo: Sparsam statt Regenbogen */}
+                <div
+                  className="rounded-2xl p-3.5 flex flex-col gap-2"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+                >
+                  <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                    So sieht gutes Markieren aus (sparsam statt bunt)
+                  </span>
+                  <p className="text-sm leading-relaxed px-3 py-2 rounded-xl" style={{ background: 'var(--surface)', color: 'var(--ink)' }}>
+                    Das{' '}
+                    <span style={{ background: 'var(--hl-yellow)', borderRadius: 3, padding: '0.05em 0.18em' }}>
+                      Ziel der Unterweisung
+                    </span>{' '}
+                    <span style={{ textDecoration: 'underline', textDecorationColor: 'var(--ul-blue)', textDecorationThickness: '2.5px', textUnderlineOffset: '3px' }}>
+                      aber
+                    </span>{' '}
+                    ist{' '}
+                    <span style={{ textDecoration: 'underline', textDecorationColor: 'var(--ul-yellow)', textDecorationThickness: '2.5px', textUnderlineOffset: '3px' }}>
+                      Liebe
+                    </span>{' '}
+                    aus reinem Herzen und aus gutem Gewissen und aus ungeheucheltem Glauben.
+                  </p>
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                    1 Highlight (<strong style={{ color: 'var(--ink)' }}>Gelb</strong> = Kernaussage) + 2 Linien (<strong style={{ color: 'var(--ink)' }}>Blau</strong> = Kontrast-Signal „aber“, <strong style={{ color: 'var(--ink)' }}>Gelb</strong> = Leitwort „Liebe“). Der Rest bleibt ruhig!
+                  </p>
+                  <p className="text-[11px] leading-relaxed pt-1" style={{ color: 'var(--accent)', borderTop: '1px solid var(--border)' }}>
+                    ✨ <strong>Training on the Job:</strong> Markiere im Bibelbuch einfach eine Stelle und tippe im Auswahlmenü auf <strong>„Markier-Coach“</strong> — die KI erklärt dir konkret am Text, welches Raster & welche Farben passen, und setzt sie auf Wunsch mit 1 Klick.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: INTERACTIVE 5-STAGE KNOWLEDGE WEB MAP */}
             {tab === 'map' && (
               <>
                 <div

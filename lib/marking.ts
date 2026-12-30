@@ -154,6 +154,25 @@ export function markGloss(kind: MarkKind, color: string): string {
   return kind === 'hl' ? dimension.hlGloss : dimension.ulGloss
 }
 
+/**
+ * Compact 1-word fallback labels (≤ 6 chars, fitting the 375px iPhone swatch
+ * budget) shown under swatches even when a nugget has no template applied yet,
+ * so the reader never stares at 12 anonymous colour dots.
+ */
+const DEFAULT_SHORT_UL_LABELS: Record<string, string> = {
+  yellow: 'Wort',
+  orange: 'Zitat',
+  pink: 'Nicht',
+  green: 'Gebot',
+  blue: 'Logik',
+  purple: 'Frage',
+}
+
+export function defaultShortMarkLabel(kind: MarkKind, color: string): string {
+  if (kind === 'ul') return DEFAULT_SHORT_UL_LABELS[color] ?? markDimension(color).name
+  return markDimension(color).name
+}
+
 // --- Named colour schemes (per nugget) ---------------------------------------
 // A nugget can give each (style, colour) combination its own meaning ("These",
 // "Gegenargument", …). The scheme is stored on the nugget as a JSON string

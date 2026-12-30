@@ -36,6 +36,8 @@ import DossierToc, { type DossierTocHeading } from '@/components/DossierToc'
 import BibleNavigator, { type BibleChapterIndex, type BibleVersePos, type BibleParallelInfo } from '@/components/BibleNavigator'
 import DossierStudyOverlays, { type ActiveGlossaryPopover, type ActiveBiblePopover, type ActiveConceptPopover } from '@/components/DossierStudyOverlays'
 import SectionAskSheet, { type AskSectionTarget } from '@/components/SectionAskSheet'
+import MarkCoachSheet from '@/components/MarkCoachSheet'
+import type { MarkCoachTarget } from '@/components/NuggetEditor'
 import { openQuickSearch } from '@/components/QuickSearchModal'
 import { parseDossierMeta } from '@/lib/dossierMeta'
 import { extractGlossaryFromElement, findGlossaryMatches, mergeGlobalGlossaryEntries, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
@@ -687,6 +689,7 @@ export default function NuggetDetailPage() {
   const bibleParallel =
     nugget && bibleParallelState?.nuggetId === nugget.id ? bibleParallelState.parallel : null
   const [bibleParallelOpen, setBibleParallelOpen] = useState(false)
+  const [markCoachTarget, setMarkCoachTarget] = useState<MarkCoachTarget | null>(null)
   const bibleVerseAnchorsRef = useRef<IndexedBibleVerse[]>([])
   const verseJumpTimerRef = useRef<number>(0)
   // Last non-collapsed DOM selection inside the content — the raw material
@@ -1040,6 +1043,7 @@ export default function NuggetDetailPage() {
       cancelled = true
       setBibleParallelOpen(false)
       setBiblePickerOpen(false)
+      setMarkCoachTarget(null)
     }
   }, [nugget])
 
@@ -1943,6 +1947,7 @@ export default function NuggetDetailPage() {
     setBibleParallelOpen(false)
     clearVerseJumpHighlight()
     setAskTarget(null)
+    setMarkCoachTarget(null)
     setGlossaryModalOpen(false)
     closeGlossaryPopover()
     closeBiblePopover()
@@ -2572,6 +2577,11 @@ export default function NuggetDetailPage() {
             onCopyExternalLink={() => copySelectionLink('external')}
             linkCopiedKind={selectionLinkCopied}
             onNearby={triggerNearbySearch}
+            onMarkCoach={isOwner ? target => {
+              setAskTarget(null)
+              setBibleParallelOpen(false)
+              setMarkCoachTarget(target)
+            } : undefined}
           />
         </div>
 
@@ -2617,6 +2627,21 @@ export default function NuggetDetailPage() {
             setAnnotationsOpen(true)
             jumpToAnnotation(annotationId)
           }}
+        />
+      )}
+
+      {/* Contextual AI Markier-Coach ("Training on the Job" for colour/underline marking) */}
+      {isOwner && markCoachTarget && (
+        <MarkCoachSheet
+          key={`${nugget.id}:${markCoachTarget.from}:${markCoachTarget.to}`}
+          nuggetId={nugget.id}
+          target={markCoachTarget}
+          templates={templates}
+          activeTemplateId={templateId}
+          onApplyTemplate={async (nextScheme, nextTemplateId) => {
+            await applyImport(nextScheme, nextTemplateId)
+          }}
+          onClose={() => setMarkCoachTarget(null)}
         />
       )}
 

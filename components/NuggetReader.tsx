@@ -1,6 +1,6 @@
 'use client'
 
-import NuggetEditor from '@/components/NuggetEditor'
+import NuggetEditor, { type MarkCoachTarget } from '@/components/NuggetEditor'
 import { useHighlightSave } from '@/components/useHighlightSave'
 import type { MarkScheme } from '@/lib/marking'
 import type { LinkKind } from '@/lib/bookmarkLink'
@@ -18,7 +18,7 @@ import type { LinkKind } from '@/lib/bookmarkLink'
  * onCopyExternalLink so those BubbleMenu rows simply don't render).
  */
 export default function NuggetReader({
-  id, contentHtml, markScheme, onComment, onCopyInternalLink, onCopyExternalLink, linkCopiedKind, onNearby, enableMarking,
+  id, contentHtml, markScheme, onComment, onCopyInternalLink, onCopyExternalLink, linkCopiedKind, onNearby, onMarkCoach, enableMarking,
 }: {
   id: string
   contentHtml: string
@@ -29,6 +29,8 @@ export default function NuggetReader({
   linkCopiedKind?: LinkKind | null
   /** "Naheliegendes" (Spinnennetz Stufe 2) — reads the caller's own tracked selection, same pattern as onComment. */
   onNearby?: () => void
+  /** Contextual AI "Markier-Coach" (owner reading view only). */
+  onMarkCoach?: (target: MarkCoachTarget) => void
   /** false for Peek-Tabs: reading + referencing only, no marking/highlighting a nugget you only opened to look something up. Default true (no behavior change for existing call sites). */
   enableMarking?: boolean
 }) {
@@ -45,6 +47,7 @@ export default function NuggetReader({
       onCopyExternalLink={onCopyExternalLink}
       linkCopiedKind={linkCopiedKind}
       onNearby={onNearby}
+      onMarkCoach={onMarkCoach}
       enableMarking={enableMarking}
       renderMermaid
     />
