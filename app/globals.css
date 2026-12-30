@@ -1370,9 +1370,66 @@ h1, h2, h3, .serif {
   }
 }
 
+/* One-time deployment notification toast (native popover="manual" in top layer
+   with fixed-position fallback; scales cleanly down to 320px and 200% zoom). */
+.deploy-toast {
+  position: fixed;
+  inset: auto;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  width: min(26rem, calc(100vw - 1.5rem));
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow: visible;
+  z-index: 80;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  transition-behavior: allow-discrete;
+}
+.deploy-toast:popover-open,
+.deploy-toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+.deploy-toast:not(.is-visible) {
+  display: none;
+}
+.deploy-toast-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+}
+.deploy-toast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .deploy-toast {
+    transition: none;
+    transform: translateX(-50%);
+  }
+}
+
 @media print {
   /* Hide app chrome so only the document prints. */
-  nav, .no-print, .dossier-toc-sidebar, .dossier-overlay-ui, .compass-trigger, .compass-dialog, .bible-nav-dialog { display: none !important; }
+  nav, .no-print, .dossier-toc-sidebar, .dossier-overlay-ui, .compass-trigger, .compass-dialog, .bible-nav-dialog, .deploy-toast { display: none !important; }
 
   /* White page — the app's grey background (var(--bg)) would otherwise print
      behind the text since print-color-adjust is forced to exact below. */
