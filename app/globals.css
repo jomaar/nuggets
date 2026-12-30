@@ -1216,9 +1216,90 @@ h1, h2, h3, .serif {
   overflow: hidden;
 }
 
+/* ── Interactive Contextual Knowledge Compass (components/KnowledgeCompass.tsx)
+   Native top-layer <dialog> + non-blocking live UI spotlight ring. */
+.compass-trigger {
+  opacity: 0.78;
+}
+.compass-trigger:hover,
+.compass-trigger:focus-visible {
+  opacity: 1;
+}
+.compass-dialog {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+}
+.compass-dialog[open] {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+}
+@media screen and (min-width: 640px) {
+  .compass-dialog[open] {
+    align-items: center;
+    padding: 1rem;
+  }
+}
+.compass-dialog:modal {
+  overscroll-behavior: contain;
+}
+.compass-dialog::backdrop {
+  background: rgba(20, 18, 16, 0.48);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.compass-panel {
+  max-height: 86dvh;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: sheet-up 240ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+@media screen and (min-width: 640px) {
+  .compass-panel {
+    max-height: min(84dvh, 720px);
+    border-radius: 20px;
+    padding-bottom: 0;
+    animation: ego-fade-in 180ms ease both;
+  }
+}
+@keyframes compass-spotlight-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px var(--accent), 0 0 0 8px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--accent), 0 0 0 14px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+.compass-spotlight-ring {
+  position: relative;
+  z-index: 45 !important;
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+  border-radius: 10px;
+  animation: compass-spotlight-pulse 900ms ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .compass-panel,
+  .compass-spotlight-ring {
+    animation: none;
+  }
+}
+
 @media print {
   /* Hide app chrome so only the document prints. */
-  nav, .no-print, .dossier-toc-sidebar, .dossier-overlay-ui { display: none !important; }
+  nav, .no-print, .dossier-toc-sidebar, .dossier-overlay-ui, .compass-trigger, .compass-dialog { display: none !important; }
 
   /* White page — the app's grey background (var(--bg)) would otherwise print
      behind the text since print-color-adjust is forced to exact below. */
