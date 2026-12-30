@@ -33,6 +33,7 @@ import type { MarkTemplateView } from '@/lib/markTemplates'
 import { useOwner } from '@/components/OwnerContext'
 import { getNuggetFontSize, setNuggetFontSize, DEFAULT_FONT_SIZE } from '@/lib/nuggetFontSize'
 import DossierToc, { type DossierTocHeading } from '@/components/DossierToc'
+import BibleNavigator, { type BibleChapterIndex, type BibleVersePos, type BibleParallelInfo } from '@/components/BibleNavigator'
 import DossierStudyOverlays, { type ActiveGlossaryPopover, type ActiveBiblePopover, type ActiveConceptPopover } from '@/components/DossierStudyOverlays'
 import SectionAskSheet, { type AskSectionTarget } from '@/components/SectionAskSheet'
 import { openQuickSearch } from '@/components/QuickSearchModal'
@@ -40,7 +41,7 @@ import { parseDossierMeta } from '@/lib/dossierMeta'
 import { extractGlossaryFromElement, findGlossaryMatches, mergeGlobalGlossaryEntries, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
 import { findBibleRefMatches, findFirstConceptMatches, type BibleRefMatch, type ConceptLinkMatch } from '@/lib/inlineOverlays'
 import type { ReadingOverlaysPayload } from '@/lib/globalOverlays'
-import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Pencil, ArrowLeft, MessageSquareText, Settings, Type, ListTree } from 'lucide-react'
+import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Pencil, ArrowLeft, MessageSquareText, Settings, Type, ListTree, BookOpen, Languages } from 'lucide-react'
 
 interface Domain {
   id: string
@@ -345,6 +346,87 @@ function clearBibleRefHighlights(): void {
   reg?.delete('bible-ref-active')
 }
 
+function setVerseJumpHighlight(range: Range | null): void {
+  const reg = highlightRegistry()
+  const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
+  if (!reg || !HighlightCtor) return
+  reg.delete('verse-jump')
+  if (!range) return
+  const hl = new HighlightCtor(range)
+  hl.priority = 3
+  reg.set('verse-jump', hl)
+}
+
+function clearVerseJumpHighlight(): void {
+  highlightRegistry()?.delete('verse-jump')
+}
+
+interface IndexedBibleVerse {
+  chapter: number
+  verse: number
+  /** Range over the opening phrase of the verse (always visible even when `.verses-hidden` hides `<sup data-verse>`). */
+  range: Range
+}
+
+/**
+ * Single TreeWalker pass indexing every `<sup data-verse="C.V">` marker in a
+ * Bible nugget alongside a live DOM Range on its immediately following visible
+ * text node. Powers both the 2-tap chapter/verse picker AND O(log N) scroll-spy
+ * while keeping the prose 100% free of visible verse markers.
+ */
+function indexBibleVerses(root: HTMLElement): {
+  entries: IndexedBibleVerse[]
+  chapters: BibleChapterIndex[]
+} {
+  const entries: IndexedBibleVerse[] = []
+  const chapterMap = new Map<number, number[]>()
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+  let pending: { chapter: number; verse: number } | null = null
+  let node: Node | null
+
+  while ((node = walker.nextNode())) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element
+      if (el.tagName === 'SUP') {
+        const attr = el.getAttribute('data-verse')
+        if (attr) {
+          const m = /^(\d{1,3})\.(\d{1,3})$/.exec(attr)
+          if (m) pending = { chapter: Number(m[1]), verse: Number(m[2]) }
+        }
+      }
+      continue
+    }
+    if (!pending) continue
+    const text = node.nodeValue ?? ''
+    const start = text.search(/\S/)
+    if (start === -1) continue
+    // Highlight up to the first ~48 chars (ending at a word boundary) for a calm jump flash
+    let end = Math.min(text.length, start + 48)
+    if (end < text.length) {
+      const spaceAfter = text.indexOf(' ', end)
+      if (spaceAfter !== -1 && spaceAfter - start <= 64) end = spaceAfter
+    }
+    const range = document.createRange()
+    range.setStart(node, start)
+    range.setEnd(node, end)
+
+    entries.push({ chapter: pending.chapter, verse: pending.verse, range })
+    let list = chapterMap.get(pending.chapter)
+    if (!list) {
+      list = []
+      chapterMap.set(pending.chapter, list)
+    }
+    if (!list.includes(pending.verse)) list.push(pending.verse)
+    pending = null
+  }
+
+  const chapters: BibleChapterIndex[] = [...chapterMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([chapter, verses]) => ({ chapter, verses: verses.sort((a, b) => a - b) }))
+
+  return { entries, chapters }
+}
+
 function setConceptLinkHighlights(ranges: Range[]): void {
   const reg = highlightRegistry()
   const HighlightCtor = (globalThis as unknown as { Highlight?: new (...r: Range[]) => { priority: number } }).Highlight
@@ -594,6 +676,19 @@ export default function NuggetDetailPage() {
   const conceptLinkMatchesRef = useRef<ConceptLinkMatch[]>([])
   const [activeBibleRef, setActiveBibleRef] = useState<ActiveBiblePopover | null>(null)
   const [activeConcept, setActiveConcept] = useState<ActiveConceptPopover | null>(null)
+  // Bible book navigator (chapter/verse 2-tap popup + live scroll-spy + parallel NA28/DE sheet)
+  const [bibleChapters, setBibleChapters] = useState<BibleChapterIndex[]>([])
+  const [currentBiblePos, setCurrentBiblePos] = useState<BibleVersePos | null>(null)
+  const [biblePickerOpen, setBiblePickerOpen] = useState(false)
+  const [bibleParallelState, setBibleParallelState] = useState<{
+    nuggetId: string
+    parallel: BibleParallelInfo | null
+  } | null>(null)
+  const bibleParallel =
+    nugget && bibleParallelState?.nuggetId === nugget.id ? bibleParallelState.parallel : null
+  const [bibleParallelOpen, setBibleParallelOpen] = useState(false)
+  const bibleVerseAnchorsRef = useRef<IndexedBibleVerse[]>([])
+  const verseJumpTimerRef = useRef<number>(0)
   // Last non-collapsed DOM selection inside the content — the raw material
   // for the comment button, the link/Naheliegendes selection actions.
   const selectionRangeRef = useSelectionRange(contentRef)
@@ -900,6 +995,14 @@ export default function NuggetDetailPage() {
 
       // Phase B: Bible references (skip on raw Bible text nuggets themselves)
       const isBibleNugget = nugget.contentHtml.includes('data-verse=')
+      if (isBibleNugget) {
+        const indexed = indexBibleVerses(root)
+        bibleVerseAnchorsRef.current = indexed.entries
+        setBibleChapters(indexed.chapters)
+      } else {
+        bibleVerseAnchorsRef.current = []
+        setBibleChapters([])
+      }
       const bibleMatches = isBibleNugget ? [] : findBibleRefMatches(root)
       bibleRefMatchesRef.current = bibleMatches
       setBibleRefCount(bibleMatches.length)
@@ -918,6 +1021,132 @@ export default function NuggetDetailPage() {
     raf = requestAnimationFrame(scan)
     return () => cancelAnimationFrame(raf)
   }, [nugget, annotationResolveTick, showGlossary, showBibleRefs, showConceptLinks, pureText, readingOverlays])
+
+  // Discover an optional parallel Bible nugget for the same canonical book
+  // (e.g. `1. Timotheus` ↔ `ΠΡΟΣ ΤΙΜΟΘΕΟΝ Α´ (NA28)`).
+  useEffect(() => {
+    if (!nugget || !nugget.contentHtml.includes('data-verse=')) return
+    let cancelled = false
+    const currentId = nugget.id
+    fetch(`/api/bible-parallel?nuggetId=${encodeURIComponent(currentId)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (!cancelled) {
+          setBibleParallelState({ nuggetId: currentId, parallel: data?.parallel ?? null })
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+      setBibleParallelOpen(false)
+      setBiblePickerOpen(false)
+    }
+  }, [nugget])
+
+  // O(log N) Scroll-Spy for Bible nuggets: finds the verse currently at the top
+  // of the reading area even while `<sup data-verse>` markers are display:none.
+  useEffect(() => {
+    if (bibleChapters.length === 0) return
+    let timer = 0
+    const updateCurrentVerse = () => {
+      const list = bibleVerseAnchorsRef.current
+      if (list.length === 0) return
+      const threshold = (stickyRef.current?.getBoundingClientRect().bottom ?? 0) + 44
+      let lo = 0
+      let hi = list.length - 1
+      let best = 0
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        const rect = list[mid].range.getBoundingClientRect()
+        if (rect.top <= threshold) {
+          best = mid
+          lo = mid + 1
+        } else {
+          hi = mid - 1
+        }
+      }
+      const hit = list[best]
+      setCurrentBiblePos(prev =>
+        prev && prev.chapter === hit.chapter && prev.verse === hit.verse
+          ? prev
+          : { chapter: hit.chapter, verse: hit.verse },
+      )
+    }
+    const onScroll = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(updateCurrentVerse, 80)
+    }
+    updateCurrentVerse()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', updateCurrentVerse)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', updateCurrentVerse)
+    }
+  }, [bibleChapters])
+
+  /**
+   * Jump to a specific Bible chapter & verse inside pure flow text (without
+   * showing verse numbers) and briefly highlight its opening words (~2.2s).
+   */
+  const jumpToBibleVerse = useCallback((chapter: number, verse: number) => {
+    const root = contentRef.current
+    if (!root) return
+    const indexed = bibleVerseAnchorsRef.current.find(
+      e => e.chapter === chapter && e.verse === verse,
+    )
+    const range = indexed?.range ?? findVerseRanges(root, `${chapter}.${verse}`)[0] ?? null
+    if (!range) return
+    const stickyBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 0
+    scrollRangeIntoView(range, stickyBottom + 24)
+    setCurrentBiblePos({ chapter, verse })
+
+    clearTimeout(verseJumpTimerRef.current)
+    setVerseJumpHighlight(range)
+    verseJumpTimerRef.current = window.setTimeout(() => {
+      clearVerseJumpHighlight()
+    }, 2200)
+  }, [])
+
+  /**
+   * Open the contextual AI study dialog (`SectionAskSheet`) pre-loaded with the
+   * current Bible verse + its parallel Greek/German text so the owner can run
+   * a quick exegetical word study and pin the reply as a comment on that verse.
+   */
+  const askAboutBibleVerse = (chapter: number, verse: number, parallelText?: string) => {
+    const root = contentRef.current
+    if (!root || !nugget) return
+    const indexed = bibleVerseAnchorsRef.current.find(
+      e => e.chapter === chapter && e.verse === verse,
+    )
+    // Extract the current verse's full text from the DOM up to the next <sup data-verse>
+    const markerEl = root.querySelector(`sup[data-verse="${chapter}.${verse}"]`)
+    let localVerseText = ''
+    if (markerEl) {
+      const parts: string[] = []
+      let cur: Node | null = markerEl.nextSibling
+      while (cur) {
+        if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).tagName === 'SUP' && (cur as Element).hasAttribute('data-verse')) {
+          break
+        }
+        parts.push(cur.textContent ?? '')
+        cur = cur.nextSibling
+      }
+      localVerseText = squashWhitespace(parts.join('')).trim()
+    }
+    const anchor = indexed ? buildRangeAnchor(root, indexed.range) : null
+    const combinedText = [
+      localVerseText ? `${nugget.title} ${chapter},${verse}:\n${localVerseText}` : '',
+      parallelText && bibleParallel ? `${bibleParallel.sourceLabel || bibleParallel.title} ${chapter},${verse}:\n${parallelText}` : '',
+    ].filter(Boolean).join('\n\n')
+
+    setAskTarget({
+      heading: `${nugget.title} ${chapter},${verse}`,
+      text: combinedText || `${nugget.title} ${chapter},${verse}`,
+      anchor,
+    })
+  }
 
   // Scroll-Spy: track which H2/H3 section is currently active at the top of the reading area.
   useEffect(() => {
@@ -1689,6 +1918,10 @@ export default function NuggetDetailPage() {
   useEffect(() => clearGlossaryHighlights, [])
   useEffect(() => clearBibleRefHighlights, [])
   useEffect(() => clearConceptLinkHighlights, [])
+  useEffect(() => () => {
+    clearTimeout(verseJumpTimerRef.current)
+    clearVerseJumpHighlight()
+  }, [])
 
   // Spinnennetz Stufe 2: switching away from Haupt to another tab closes any
   // open panel/search first — the SAME "transient UI state doesn't survive
@@ -1706,6 +1939,9 @@ export default function NuggetDetailPage() {
     setInfoOpen(false)
     setViewOpen(false)
     setTocDrawerOpen(false)
+    setBiblePickerOpen(false)
+    setBibleParallelOpen(false)
+    clearVerseJumpHighlight()
     setAskTarget(null)
     setGlossaryModalOpen(false)
     closeGlossaryPopover()
@@ -2131,6 +2367,55 @@ export default function NuggetDetailPage() {
           </div>
         )}
 
+        {/* Quiet Bible chapter/verse navigator strip (pure flow-text mode: keeps
+            prose 100% free of headings & verse numbers while showing the live
+            position and opening the 2-tap jump grid + optional parallel NA28). */}
+        {hasVerses && tocHeadings.length < 2 && bibleChapters.length > 0 && (
+          <div className="mt-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBiblePickerOpen(true)}
+              aria-label="Kapitel und Vers wählen"
+              className="flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors"
+              style={{
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                color: 'var(--ink)',
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <BookOpen size={13} style={{ color: 'var(--accent)' }} className="flex-shrink-0" />
+                <span className="truncate font-medium tabular-nums">
+                  {currentBiblePos
+                    ? `Kap. ${currentBiblePos.chapter} · Vers ${currentBiblePos.verse}`
+                    : `${bibleChapters.length} Kapitel · Stelle wählen`}
+                </span>
+              </span>
+              <span className="text-[11px] flex-shrink-0" style={{ color: 'var(--muted)' }}>
+                Springen ▾
+              </span>
+            </button>
+
+            {bibleParallel && (
+              <button
+                type="button"
+                onClick={() => setBibleParallelOpen(o => !o)}
+                aria-pressed={bibleParallelOpen}
+                aria-label={bibleParallel.language === 'el' ? 'Griechischen Urtext einblenden' : 'Deutschen Paralleltext einblenden'}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium flex-shrink-0 transition-colors"
+                style={
+                  bibleParallelOpen
+                    ? { background: 'var(--accent)', color: '#fff', border: '1px solid var(--accent)' }
+                    : { background: 'var(--surface)', color: 'var(--accent)', border: '1px solid var(--border)' }
+                }
+              >
+                <Languages size={13} />
+                <span>{bibleParallel.language === 'el' ? 'Ελ Griechisch' : 'DE Deutsch'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Reading progress — a hairline sitting ON the bar's bottom border, so
             it reads as a property of the bar rather than another widget. */}
         {readProgress !== null && (
@@ -2332,6 +2617,33 @@ export default function NuggetDetailPage() {
             setAnnotationsOpen(true)
             jumpToAnnotation(annotationId)
           }}
+        />
+      )}
+
+      {/* Bible chapter/verse jump modal + optional live-synced parallel Greek/DE sheet */}
+      {hasVerses && bibleChapters.length > 0 && (
+        <BibleNavigator
+          nuggetId={nugget.id}
+          bookTitle={nugget.title || 'Bibeltext'}
+          chapters={bibleChapters}
+          currentPos={currentBiblePos}
+          parallel={bibleParallel}
+          pickerOpen={biblePickerOpen}
+          onClosePicker={() => setBiblePickerOpen(false)}
+          parallelOpen={bibleParallelOpen}
+          onCloseParallel={() => setBibleParallelOpen(false)}
+          onJumpToVerse={jumpToBibleVerse}
+          onOpenParallelInPeek={anchor => {
+            if (!bibleParallel) return
+            setBibleParallelOpen(false)
+            tabs.openNuggetId(
+              bibleParallel.id,
+              bibleParallel.title,
+              anchor ? { anchor, commentText: null } : null,
+            )
+          }}
+          isOwner={isOwner}
+          onAskAboutVerse={isOwner ? askAboutBibleVerse : undefined}
         />
       )}
 

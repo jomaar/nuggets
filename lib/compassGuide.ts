@@ -92,12 +92,12 @@ export const ROUTE_GUIDES: Record<CompassRouteKey, CompassRouteGuide> = {
     cards: [
       {
         id: 'toc-ai',
-        badge: 'Struktur & KI',
-        title: 'Inhaltsverzeichnis & Abschnitt-KI (✨)',
-        summary: 'Sobald ein Nugget mindestens 2 Überschriften (H2/H3) hat, erscheinen automatisch das Inhaltsverzeichnis und der ✨-Button rechts neben jeder Überschrift.',
-        how: '✨ antippen → Rückfrage stellen → gute Antwort mit 1 Klick als Kommentar anheften.',
-        spotlightSelector: '.dossier-section-ask-btn, [aria-label="Inhaltsverzeichnis öffnen"], .dossier-toc-sidebar',
-        spotlightHint: 'Hier öffnest du Inhaltsverzeichnis oder Abschnitt-KI (✨)',
+        badge: 'Struktur & Bibel-Sprung',
+        title: 'Inhaltsverzeichnis, Bibel-Navigator & ✨ Abschnitt-KI',
+        summary: 'Bei Dossiers (≥ 2 H2/H3) erscheinen automatisch Inhaltsverzeichnis & ✨ Abschnitt-KI. Bei Bibelbüchern zeigt die Leiste oben leise Kap./Vers & öffnet das 2-Tap-Sprung-Pop-up (inkl. parallelem NA28-Griechisch, falls vorhanden).',
+        how: 'Leiste oben antippen → Kapitel/Vers wählen oder ✨ Abschnitt-KI fragen (Fließtext bleibt rein).',
+        spotlightSelector: '[aria-label="Kapitel und Vers wählen"], .dossier-section-ask-btn, [aria-label="Inhaltsverzeichnis öffnen"], .dossier-toc-sidebar',
+        spotlightHint: 'Hier springst du zu Kapiteln/Versen oder startest die Abschnitt-KI',
       },
       {
         id: 'mark-select',

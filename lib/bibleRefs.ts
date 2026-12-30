@@ -61,34 +61,34 @@ export const BIBLE_BOOKS: BibleBookSpec[] = [
   { key: 'hag', name: 'Haggai', aliases: ['hag', 'haggai'] },
   { key: 'sach', name: 'Sacharja', aliases: ['sach', 'sacharja', 'zech', 'zechariah'] },
   { key: 'mal', name: 'Maleachi', aliases: ['mal', 'maleachi', 'malachi'] },
-  // New Testament
-  { key: 'mt', name: 'Matthäus', aliases: ['mt', 'matth', 'matthäus', 'matt', 'matthew'] },
-  { key: 'mk', name: 'Markus', aliases: ['mk', 'mark', 'markus', 'mrk'] },
-  { key: 'lk', name: 'Lukas', aliases: ['lk', 'luk', 'lukas', 'luke'] },
-  { key: 'joh', name: 'Johannes', aliases: ['joh', 'johannes', 'john', 'jn'] },
-  { key: 'apg', name: 'Apostelgeschichte', aliases: ['apg', 'apostelgeschichte', 'acts'] },
-  { key: 'roem', name: 'Römer', aliases: ['röm', 'roem', 'römer', 'römerbrief', 'rom', 'romans'] },
-  { key: '1kor', name: '1. Korinther', aliases: ['1. korinther', '1 korinther', '1. kor', '1 kor', '1kor', '1 cor', '1 corinthians', '1cor'] },
-  { key: '2kor', name: '2. Korinther', aliases: ['2. korinther', '2 korinther', '2. kor', '2 kor', '2kor', '2 cor', '2 corinthians', '2cor'] },
-  { key: 'gal', name: 'Galater', aliases: ['gal', 'galater', 'galaterbrief', 'galatians'] },
-  { key: 'eph', name: 'Epheser', aliases: ['eph', 'epheser', 'epheserbrief', 'ephesians'] },
-  { key: 'phil', name: 'Philipper', aliases: ['phil', 'philipper', 'philipperbrief', 'philippians'] },
-  { key: 'kol', name: 'Kolosser', aliases: ['kol', 'kolosser', 'kolosserbrief', 'col', 'colossians'] },
-  { key: '1thess', name: '1. Thessalonicher', aliases: ['1. thessalonicher', '1 thessalonicher', '1. thess', '1 thess', '1thess', '1 th', '1 th.', '1 thessalonians'] },
-  { key: '2thess', name: '2. Thessalonicher', aliases: ['2. thessalonicher', '2 thessalonicher', '2. thess', '2 thess', '2thess', '2 th', '2 th.', '2 thessalonians'] },
-  { key: '1tim', name: '1. Timotheus', aliases: ['1. timotheus', '1 timotheus', '1. tim', '1 tim', '1tim', '1 timothy'] },
-  { key: '2tim', name: '2. Timotheus', aliases: ['2. timotheus', '2 timotheus', '2. tim', '2 tim', '2tim', '2 timothy'] },
-  { key: 'tit', name: 'Titus', aliases: ['tit', 'titus'] },
-  { key: 'phlm', name: 'Philemon', aliases: ['phlm', 'philemon', 'phm'] },
-  { key: 'hebr', name: 'Hebräer', aliases: ['hebr', 'hebräer', 'hebräerbrief', 'heb', 'hebrews'] },
-  { key: 'jak', name: 'Jakobus', aliases: ['jak', 'jakobus', 'jakobusbrief', 'jas', 'james'] },
-  { key: '1petr', name: '1. Petrus', aliases: ['1. petrus', '1 petrus', '1. petr', '1 petr', '1petr', '1 pet', '1 peter'] },
-  { key: '2petr', name: '2. Petrus', aliases: ['2. petrus', '2 petrus', '2. petr', '2 petr', '2petr', '2 pet', '2 peter'] },
-  { key: '1joh', name: '1. Johannes', aliases: ['1. johannes', '1 johannes', '1. joh', '1 joh', '1joh', '1 john', '1 jn'] },
-  { key: '2joh', name: '2. Johannes', aliases: ['2. johannes', '2 johannes', '2. joh', '2 joh', '2joh', '2 john', '2 jn'] },
-  { key: '3joh', name: '3. Johannes', aliases: ['3. johannes', '3 johannes', '3. joh', '3 joh', '3joh', '3 john', '3 jn'] },
-  { key: 'jud', name: 'Judas', aliases: ['jud', 'judas', 'jude'] },
-  { key: 'apk', name: 'Offenbarung', aliases: ['apk', 'offb', 'offenbarung', 'rev', 'revelation'] },
+  // New Testament (German, English, and authentic Greek Nestle-Aland titles)
+  { key: 'mt', name: 'Matthäus', aliases: ['mt', 'matth', 'matthäus', 'matt', 'matthew', 'κατα μαθθαιον', 'κατα ματθαιον'] },
+  { key: 'mk', name: 'Markus', aliases: ['mk', 'mark', 'markus', 'mrk', 'κατα μαρκον'] },
+  { key: 'lk', name: 'Lukas', aliases: ['lk', 'luk', 'lukas', 'luke', 'κατα λουκαν'] },
+  { key: 'joh', name: 'Johannes', aliases: ['joh', 'johannes', 'john', 'jn', 'κατα ιωαννην'] },
+  { key: 'apg', name: 'Apostelgeschichte', aliases: ['apg', 'apostelgeschichte', 'acts', 'πραξεισ αποστολων', 'πραξεισ'] },
+  { key: 'roem', name: 'Römer', aliases: ['röm', 'roem', 'römer', 'römerbrief', 'rom', 'romans', 'προσ ρωμαιουσ'] },
+  { key: '1kor', name: '1. Korinther', aliases: ['1. korinther', '1 korinther', '1. kor', '1 kor', '1kor', '1 cor', '1 corinthians', '1cor', 'προσ κορινθιουσ α', 'προσ κορινθιουσ 1'] },
+  { key: '2kor', name: '2. Korinther', aliases: ['2. korinther', '2 korinther', '2. kor', '2 kor', '2kor', '2 cor', '2 corinthians', '2cor', 'προσ κορινθιουσ β', 'προσ κορινθιουσ 2'] },
+  { key: 'gal', name: 'Galater', aliases: ['gal', 'galater', 'galaterbrief', 'galatians', 'προσ γαλατασ'] },
+  { key: 'eph', name: 'Epheser', aliases: ['eph', 'epheser', 'epheserbrief', 'ephesians', 'προσ εφεσιουσ'] },
+  { key: 'phil', name: 'Philipper', aliases: ['phil', 'philipper', 'philipperbrief', 'philippians', 'προσ φιλιππησιουσ'] },
+  { key: 'kol', name: 'Kolosser', aliases: ['kol', 'kolosser', 'kolosserbrief', 'col', 'colossians', 'προσ κολοσσαεισ'] },
+  { key: '1thess', name: '1. Thessalonicher', aliases: ['1. thessalonicher', '1 thessalonicher', '1. thess', '1 thess', '1thess', '1 th', '1 th.', '1 thessalonians', 'προσ θεσσαλονικεισ α', 'προσ θεσσαλονικεισ 1'] },
+  { key: '2thess', name: '2. Thessalonicher', aliases: ['2. thessalonicher', '2 thessalonicher', '2. thess', '2 thess', '2thess', '2 th', '2 th.', '2 thessalonians', 'προσ θεσσαλονικεισ β', 'προσ θεσσαλονικεισ 2'] },
+  { key: '1tim', name: '1. Timotheus', aliases: ['1. timotheus', '1 timotheus', '1. tim', '1 tim', '1tim', '1 timothy', 'προσ τιμοθεον α', 'προσ τιμοθεον 1'] },
+  { key: '2tim', name: '2. Timotheus', aliases: ['2. timotheus', '2 timotheus', '2. tim', '2 tim', '2tim', '2 timothy', 'προσ τιμοθεον β', 'προσ τιμοθεον 2'] },
+  { key: 'tit', name: 'Titus', aliases: ['tit', 'titus', 'προσ τιτον'] },
+  { key: 'phlm', name: 'Philemon', aliases: ['phlm', 'philemon', 'phm', 'προσ φιλημονα'] },
+  { key: 'hebr', name: 'Hebräer', aliases: ['hebr', 'hebräer', 'hebräerbrief', 'heb', 'hebrews', 'προσ εβραιουσ'] },
+  { key: 'jak', name: 'Jakobus', aliases: ['jak', 'jakobus', 'jakobusbrief', 'jas', 'james', 'ιακωβου'] },
+  { key: '1petr', name: '1. Petrus', aliases: ['1. petrus', '1 petrus', '1. petr', '1 petr', '1petr', '1 pet', '1 peter', 'πετρου α', 'πετρου 1'] },
+  { key: '2petr', name: '2. Petrus', aliases: ['2. petrus', '2 petrus', '2. petr', '2 petr', '2petr', '2 pet', '2 peter', 'πετρου β', 'πετρου 2'] },
+  { key: '1joh', name: '1. Johannes', aliases: ['1. johannes', '1 johannes', '1. johannesbrief', '1 johannesbrief', '1. joh', '1 joh', '1joh', '1 john', '1 jn', 'ιωαννου α', 'ιωαννου 1'] },
+  { key: '2joh', name: '2. Johannes', aliases: ['2. johannes', '2 johannes', '2. johannesbrief', '2 johannesbrief', '2. joh', '2 joh', '2joh', '2 john', '2 jn', 'ιωαννου β', 'ιωαννου 2'] },
+  { key: '3joh', name: '3. Johannes', aliases: ['3. johannes', '3 johannes', '3. johannesbrief', '3 johannesbrief', '3. joh', '3 joh', '3joh', '3 john', '3 jn', 'ιωαννου γ', 'ιωαννου 3'] },
+  { key: 'jud', name: 'Judas', aliases: ['jud', 'judas', 'jude', 'ιουδα'] },
+  { key: 'apk', name: 'Offenbarung', aliases: ['apk', 'offb', 'offenbarung', 'rev', 'revelation', 'αποκαλυψισ ιωαννου', 'αποκαλυψισ'] },
 ]
 
 export interface ParsedBibleRef {
@@ -118,12 +118,40 @@ for (const book of BIBLE_BOOKS) {
 }
 
 function normalizeBookToken(raw: string): string {
-  return raw
-    .toLowerCase()
+  // Preserve German umlauts for Latin matching while stripping Greek polytonic
+  // diacritics, final sigma, and Greek numeral signs (e.g. `ΠΡΟΣ ΤΙΜΟΘΕΟΝ Α´`).
+  const hasGreek = /[\u0370-\u03FF\u1F00-\u1FFF]/.test(raw)
+  const base = hasGreek
+    ? raw
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f\u1FBD\u1FBF\u1FFD\u0374\u0375\u02B9\u2019'`]/g, '')
+        .toLowerCase()
+        .replace(/ς/g, 'σ')
+    : raw.toLowerCase()
+  return base
     .replace(/\u00A0/g, ' ')
     .replace(/\./g, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/**
+ * Heuristic: whether a Bible nugget contains Greek text (e.g. Nestle-Aland NA28,
+ * SBLGNT) rather than a German/English translation.
+ */
+export function isGreekBibleNugget(
+  title: string,
+  sourceLabel?: string | null,
+  contentSample?: string,
+): boolean {
+  if (/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/.test(title)) return true
+  if (sourceLabel && /\b(?:NA2[78]|SBLGNT|GNT|Nestle|UBS[45]|BGT)\b/i.test(sourceLabel)) return true
+  if (contentSample) {
+    const plain = contentSample.replace(/<[^>]+>/g, '').slice(0, 400)
+    const greekChars = (plain.match(/[\u0370-\u03FF\u1F00-\u1FFF]/g) ?? []).length
+    if (greekChars >= 40) return true
+  }
+  return false
 }
 
 function escapeRegExp(s: string): string {
@@ -276,7 +304,7 @@ export function extractVerseFromBibleHtml(
   const afterPlain = stripTags(rest.slice(Math.min(rest.length, quote.length), Math.min(rest.length, quote.length + 240))).trim()
 
   return {
-    text: verseText.slice(0, 420),
+    text: verseText.slice(0, 800),
     anchor: {
       quote,
       prefix: beforePlain.slice(-30),

@@ -96,6 +96,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 ::highlight(bible-ref-active) { background: var(--bible-ref-active-bg); text-decoration: underline solid var(--bible-ref-underline); text-decoration-thickness: 2px; text-underline-offset: 0.22em; }
 ::highlight(concept-link) { text-decoration: underline dashed var(--concept-link-underline); text-decoration-thickness: 1.25px; text-underline-offset: 0.22em; }
 ::highlight(concept-link-active) { background: var(--concept-link-active-bg); text-decoration: underline solid var(--concept-link-underline); text-decoration-thickness: 1.75px; text-underline-offset: 0.22em; }
+/* Brief non-destructive orientation flash after jumping to a Bible verse in
+   pure flow-text mode (clears automatically after ~2s, zero DOM mutation). */
+::highlight(verse-jump) { background: var(--hl-yellow); color: var(--ink); }
 `,
           }}
         />
