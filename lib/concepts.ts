@@ -1,5 +1,5 @@
 import { prisma } from './prisma'
-import { anthropic, CLAUDE_MODEL, describeAiError } from './anthropic'
+import { anthropic, CLAUDE_MODEL, describeAiError, parseStructuredOutput } from './anthropic'
 import { normalizeToHtml, htmlToPlain } from './content'
 
 const SYSTEM_PROMPT = `You are a knowledge graph assistant for a personal knowledge management app.
@@ -217,22 +217,21 @@ export async function extractAndLinkConcepts(
     // top-priority directive. Models otherwise tend to treat it as just one
     // more hint among the revision/domain/global rules and under-apply it, so
     // we state the override explicitly. The one thing it must NOT override is
-    // the structural output contract (the save_concepts tool + its required
-    // fields) — that interface has to stay stable regardless of what the user
-    // writes, otherwise the response can't be parsed.
+    // the structural output contract (the JSON schema + its required fields) —
+    // that interface has to stay stable regardless of what the user writes,
+    // otherwise the response can't be parsed.
     if (aiHint?.trim())
-      systemPrompt += `\n\nADDITIONAL INSTRUCTION FROM THE USER for THIS specific note. This instruction has the HIGHEST PRIORITY: it OVERRIDES every other content instruction above (the revision rules, the domain prompt and the global addition) wherever they conflict. Treat it as the primary directive when revising, condensing or filtering the content, and strictly honor any length or content limits it states — even if that contradicts the generic rules. The ONLY thing it may NOT change is the structural output contract: you must still return your result through the save_concepts tool with all of its required fields. User instruction: ${aiHint.trim()}`
+      systemPrompt += `\n\nADDITIONAL INSTRUCTION FROM THE USER for THIS specific note. This instruction has the HIGHEST PRIORITY: it OVERRIDES every other content instruction above (the revision rules, the domain prompt and the global addition) wherever they conflict. Treat it as the primary directive when revising, condensing or filtering the content, and strictly honor any length or content limits it states — even if that contradicts the generic rules. The ONLY thing it may NOT change is the structural output contract: you must still return your result as valid JSON matching the required output schema with all of its required fields. User instruction: ${aiHint.trim()}`
 
     const response = await anthropic.messages.create({
       model: CLAUDE_MODEL,
       max_tokens: reviseContent ? 8192 : 4096,
       system: systemPrompt,
-      tools: [
-        {
-          name: 'save_concepts',
-          description: 'Save the title, extracted concepts, and matched concepts for this note.',
-          input_schema: {
-            type: 'object' as const,
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
             properties: {
               title: {
                 type: 'string',
@@ -266,6 +265,7 @@ export async function extractAndLinkConcepts(
                     note:      { type: 'string', description: "The note's specific claim/stance on the concept — a proposition that could agree or conflict with another note's reading, NOT a topic label (same language as note)" },
                   },
                   required: ['id', 'relevance', 'note'],
+                  additionalProperties: false,
                 },
               },
               newConcepts: {
@@ -284,6 +284,7 @@ export async function extractAndLinkConcepts(
                           term:     { type: 'string' },
                         },
                         required: ['language', 'term'],
+                        additionalProperties: false,
                       },
                     },
                     relevance: { type: 'number', description: '0.3–1.0' },
@@ -291,14 +292,15 @@ export async function extractAndLinkConcepts(
                     whyNoExistingMatch: { type: 'string', description: 'One short sentence: why none of the existing concepts covers this idea' },
                   },
                   required: ['description', 'labels', 'relevance', 'note', 'whyNoExistingMatch'],
+                  additionalProperties: false,
                 },
               },
             },
             required: ['title', 'tags', 'existingConcepts', 'newConcepts'],
+            additionalProperties: false,
           },
         },
-      ],
-      tool_choice: { type: 'tool', name: 'save_concepts' },
+      },
       messages: [{ role: 'user', content: userMessage }],
     })
 
@@ -307,13 +309,11 @@ export async function extractAndLinkConcepts(
       return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
     }
 
-    const toolUse = response.content.find(b => b.type === 'tool_use')
-    if (!toolUse || toolUse.type !== 'tool_use') {
-      console.error('[concepts] response had no tool_use block despite forced tool_choice')
+    const rawResult = parseStructuredOutput<Partial<ClauseResult>>(response)
+    if (!rawResult) {
+      console.error('[concepts] response had no valid structured JSON payload', { stopReason: response.stop_reason })
       return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
     }
-
-    const rawResult = toolUse.input as Partial<ClauseResult>
     const clampRelevance = (v: unknown) =>
       typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0.1, v)) : 0.5
 

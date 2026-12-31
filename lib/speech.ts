@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { prisma } from './prisma'
-import { anthropic, CLAUDE_FAST_MODEL, describeAiError } from './anthropic'
+import { anthropic, CLAUDE_FAST_MODEL, describeAiError, parseStructuredOutput } from './anthropic'
 import { stripOriginalLanguageQuotes, buildSpeechSegments, type SpeechSegment, type ForeignSpan } from './speechText'
 
 /**
@@ -32,7 +32,7 @@ Regeln:
 - Jede Passage als WÖRTLICHES, zeichengenaues Zitat aus dem Text (exakte Teilzeichenkette, keine Umformulierung, keine Auslassungen).
 - Im Zweifel zwischen "la" und "translit": Ein Wort mit hebräischer/griechischer Umschrift-Orthographie (ʿ, ḥ, ṣ, ā/ē/ō mit Makron, altgriechische Lautfolgen) ist "translit", nicht "la" — echtes Latein sieht orthographisch anders aus (z. B. "-us", "-um", "-tio"-Endungen ohne Sonderzeichen).
 - Findest du nichts, gib eine leere Liste zurück.
-- Gib das Ergebnis ausschließlich über das Werkzeug mark_foreign_spans zurück.`
+- Gib das Ergebnis ausschließlich als strukturiertes JSON gemäß dem vorgegebenen Schema zurück.`
 
 interface SpanOutput {
   spans: { quote: string; lang: string }[]
@@ -93,12 +93,11 @@ export async function generateSpeechSegments(
       model: CLAUDE_FAST_MODEL,
       max_tokens: 4096,
       system: SPEECH_SYSTEM_PROMPT,
-      tools: [
-        {
-          name: 'mark_foreign_spans',
-          description: 'Save every non-German (English or Latin) passage found in the text (empty array if none).',
-          input_schema: {
-            type: 'object' as const,
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
             properties: {
               spans: {
                 type: 'array',
@@ -110,14 +109,15 @@ export async function generateSpeechSegments(
                     lang: { type: 'string', enum: ['en', 'la', 'translit'], description: '"en" English, "la" real Latin, "translit" a romanized Hebrew/Greek word (pronunciation aid, not a language of its own).' },
                   },
                   required: ['quote', 'lang'],
+                  additionalProperties: false,
                 },
               },
             },
             required: ['spans'],
+            additionalProperties: false,
           },
         },
-      ],
-      tool_choice: { type: 'tool', name: 'mark_foreign_spans' },
+      },
       messages: [{ role: 'user', content: stripped }],
     })
 
@@ -130,11 +130,13 @@ export async function generateSpeechSegments(
       },
     })
 
-    const toolUse = response.content.find(b => b.type === 'tool_use')
-    if (!toolUse || toolUse.type !== 'tool_use') {
+    if (response.stop_reason === 'max_tokens') {
+      return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
+    }
+    const out = parseStructuredOutput<SpanOutput>(response)
+    if (!out) {
       return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
     }
-    const out = toolUse.input as SpanOutput
     const spans: ForeignSpan[] = Array.isArray(out.spans)
       ? out.spans
           .filter((s): s is { quote: string; lang: string } =>

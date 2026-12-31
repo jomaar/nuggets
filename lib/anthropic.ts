@@ -19,6 +19,29 @@ export const CLAUDE_STUDY_MODEL = 'claude-opus-5-6'
 export const CLAUDE_FAST_MODEL = 'claude-haiku-5-5'
 
 /**
+ * Extract and parse JSON from an Anthropic message created with
+ * `output_config: { format: { type: 'json_schema', schema } }`.
+ * Claude 5.x models reject forced `tool_choice` (`type: 'tool'` / `'any'`)
+ * with HTTP 400, so all structured-extraction call sites use native
+ * `output_config.format` and parse the text block through this helper.
+ * Returns `null` on refusal, empty text, or invalid JSON.
+ */
+export function parseStructuredOutput<T>(response: Anthropic.Messages.Message): T | null {
+  if (response.stop_reason === 'refusal') return null
+  const raw = response.content
+    .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
+    .map(b => b.text)
+    .join('')
+    .trim()
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return null
+  }
+}
+
+/**
  * True if the SDK error is a 404 for the model itself (retired/unknown model ID),
  * as opposed to a 404 for some other resource. Anthropic never redirects a retired
  * model string to its replacement — a pinned ID keeps working until the retirement

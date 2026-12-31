@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { prisma } from './prisma'
-import { anthropic, CLAUDE_MODEL, describeAiError } from './anthropic'
+import { anthropic, CLAUDE_MODEL, describeAiError, parseStructuredOutput } from './anthropic'
 import { fallbackTitle } from './content'
 import { KnowledgeGraph } from './graph'
 import { detectConceptCommunities, type ConceptCommunity } from './conceptCommunities'
@@ -107,7 +107,7 @@ Strenge Regeln:
 - Sind die Lesarten stimmig, gib eine LEERE Liste zurück. Eine ehrliche leere Antwort ist besser als eine erfundene Spannung.
 - Jede Spannung nennt genau ZWEI Lesarten (über ihre Nummer) und formuliert die Reibung als eine zugespitzte Frage oder These im "title", plus 2–4 Sätze im "body", die erklären, worin die Spannung genau besteht und warum sie bedenkenswert ist.
 - Antworte in der Sprache der Notizen (überwiegend Deutsch).
-- Gib das Ergebnis ausschließlich über das Werkzeug save_tensions zurück.`
+- Gib das Ergebnis ausschließlich als strukturiertes JSON gemäß dem vorgegebenen Schema zurück.`
 
 type GenResult = { ok: true; insights: Insight[] } | { ok: false; error: string }
 
@@ -242,12 +242,11 @@ export function generateTensions(conceptId: string): Promise<GenResult> {
         model: CLAUDE_MODEL,
         max_tokens: 2048,
         system: TENSION_SYSTEM_PROMPT,
-        tools: [
-          {
-            name: 'save_tensions',
-            description: 'Save the genuine tensions found between the readings (empty if the readings are coherent).',
-            input_schema: {
-              type: 'object' as const,
+        output_config: {
+          format: {
+            type: 'json_schema',
+            schema: {
+              type: 'object',
               properties: {
                 tensions: {
                   type: 'array',
@@ -261,22 +260,25 @@ export function generateTensions(conceptId: string): Promise<GenResult> {
                       body: { type: 'string', description: '2–4 sentences: what exactly is in tension and why it is worth thinking about. Markdown allowed.' },
                     },
                     required: ['readingA', 'readingB', 'title', 'body'],
+                    additionalProperties: false,
                   },
                 },
               },
               required: ['tensions'],
+              additionalProperties: false,
             },
           },
-        ],
-        tool_choice: { type: 'tool', name: 'save_tensions' },
+        },
         messages: [{ role: 'user', content: buildUserMessage(distilled) }],
       })
 
-      const toolUse = response.content.find(b => b.type === 'tool_use')
-      if (!toolUse || toolUse.type !== 'tool_use') {
+      if (response.stop_reason === 'max_tokens') {
+        return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
+      }
+      const out = parseStructuredOutput<TensionOutput>(response)
+      if (!out) {
         return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
       }
-      const out = toolUse.input as TensionOutput
       const tensions = Array.isArray(out.tensions) ? out.tensions : []
 
       // Map reading indices → nugget ids; drop any tension referencing an
@@ -316,7 +318,7 @@ Strenge Regeln:
 - Formuliere die Frage zugespitzt als "title" (die Frage selbst, ein Satz), plus 2–4 Sätze im "body": warum die Frage offen ist, woran sie im Material hängt und wohin sie führt.
 - Nenne unter "readings" die Nummern der ein oder zwei Lesarten, aus denen die Frage erwächst — nur wenn eindeutig, sonst eine leere Liste.
 - Antworte in der Sprache der Notizen (überwiegend Deutsch).
-- Gib das Ergebnis ausschließlich über das Werkzeug save_questions zurück.`
+- Gib das Ergebnis ausschließlich als strukturiertes JSON gemäß dem vorgegebenen Schema zurück.`
 
 interface QuestionOutput {
   questions: {
@@ -340,12 +342,11 @@ export function generateQuestions(conceptId: string): Promise<GenResult> {
         model: CLAUDE_MODEL,
         max_tokens: 2048,
         system: QUESTION_SYSTEM_PROMPT,
-        tools: [
-          {
-            name: 'save_questions',
-            description: 'Save the genuine open questions the material raises (empty if it raises none).',
-            input_schema: {
-              type: 'object' as const,
+        output_config: {
+          format: {
+            type: 'json_schema',
+            schema: {
+              type: 'object',
               properties: {
                 questions: {
                   type: 'array',
@@ -362,22 +363,25 @@ export function generateQuestions(conceptId: string): Promise<GenResult> {
                       },
                     },
                     required: ['title', 'body'],
+                    additionalProperties: false,
                   },
                 },
               },
               required: ['questions'],
+              additionalProperties: false,
             },
           },
-        ],
-        tool_choice: { type: 'tool', name: 'save_questions' },
+        },
         messages: [{ role: 'user', content: buildUserMessage(distilled) }],
       })
 
-      const toolUse = response.content.find(b => b.type === 'tool_use')
-      if (!toolUse || toolUse.type !== 'tool_use') {
+      if (response.stop_reason === 'max_tokens') {
+        return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
+      }
+      const out = parseStructuredOutput<QuestionOutput>(response)
+      if (!out) {
         return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
       }
-      const out = toolUse.input as QuestionOutput
       const questions = Array.isArray(out.questions) ? out.questions : []
 
       // Map the cited reading indices → nugget ids (deduped, out-of-range dropped)
@@ -500,7 +504,7 @@ Strenge Regeln:
 - Findest du keine echte Lücke, gib eine LEERE Liste zurück. Eine ehrliche leere Antwort ist besser als eine erfundene Brücke.
 - Jede Brücke nennt genau EIN verwandtes Konzept (über seine Nummer), formuliert die Verbindung als zugespitzte These oder Frage im "title", plus 2–4 Sätze im "body": worin die Brücke besteht und welche fehlende Notiz sie schließen würde.
 - Antworte in der Sprache der Definitionen (überwiegend Deutsch).
-- Gib das Ergebnis ausschließlich über das Werkzeug save_bridges zurück.`
+- Gib das Ergebnis ausschließlich als strukturiertes JSON gemäß dem vorgegebenen Schema zurück.`
 
 interface BridgeOutput {
   bridges: {
@@ -541,12 +545,11 @@ export async function generateBridges(conceptId: string): Promise<GenResult> {
         model: CLAUDE_MODEL,
         max_tokens: 2048,
         system: BRIDGE_SYSTEM_PROMPT,
-        tools: [
-          {
-            name: 'save_bridges',
-            description: 'Save the genuine latent bridges found (empty if the concepts are only trivially related).',
-            input_schema: {
-              type: 'object' as const,
+        output_config: {
+          format: {
+            type: 'json_schema',
+            schema: {
+              type: 'object',
               properties: {
                 bridges: {
                   type: 'array',
@@ -559,22 +562,25 @@ export async function generateBridges(conceptId: string): Promise<GenResult> {
                       body: { type: 'string', description: '2–4 sentences: what the bridge is and which missing note would close it. Markdown allowed.' },
                     },
                     required: ['neighbour', 'title', 'body'],
+                    additionalProperties: false,
                   },
                 },
               },
               required: ['bridges'],
+              additionalProperties: false,
             },
           },
-        ],
-        tool_choice: { type: 'tool', name: 'save_bridges' },
+        },
         messages: [{ role: 'user', content: userMessage }],
       })
 
-      const toolUse = response.content.find(b => b.type === 'tool_use')
-      if (!toolUse || toolUse.type !== 'tool_use') {
+      if (response.stop_reason === 'max_tokens') {
+        return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
+      }
+      const out = parseStructuredOutput<BridgeOutput>(response)
+      if (!out) {
         return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
       }
-      const out = toolUse.input as BridgeOutput
       const bridges = Array.isArray(out.bridges) ? out.bridges : []
 
       // Map the cited neighbour index → concept id; drop out-of-range refs.
@@ -639,7 +645,7 @@ Strenge Regeln:
 - Der "body" ist die implizite THESE: 2–4 Sätze, die formulieren, was das Material über dieses Thema als Ganzes sagt — die Aussage, die sich aus dem Zusammenspiel der Konzepte ergibt.
 - Höchstens EIN Thema pro Cluster.
 - Antworte in der Sprache der Definitionen (überwiegend Deutsch).
-- Gib das Ergebnis ausschließlich über das Werkzeug save_themes zurück.`
+- Gib das Ergebnis ausschließlich als strukturiertes JSON gemäß dem vorgegebenen Schema zurück.`
 
 interface ThemeOutput {
   themes: {
@@ -668,12 +674,11 @@ async function synthesizeTheme(
       model: CLAUDE_MODEL,
       max_tokens: 2048,
       system: THEME_SYSTEM_PROMPT,
-      tools: [
-        {
-          name: 'save_themes',
-          description: 'Save the one emergent theme of the cluster (empty if it has no genuine common thread).',
-          input_schema: {
-            type: 'object' as const,
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
             properties: {
               themes: {
                 type: 'array',
@@ -685,22 +690,25 @@ async function synthesizeTheme(
                     body: { type: 'string', description: '2–4 sentences: the implicit thesis — what the material says about this theme as a whole. Markdown allowed.' },
                   },
                   required: ['title', 'body'],
+                  additionalProperties: false,
                 },
               },
             },
             required: ['themes'],
+            additionalProperties: false,
           },
         },
-      ],
-      tool_choice: { type: 'tool', name: 'save_themes' },
+      },
       messages: [{ role: 'user', content: userMessage }],
     })
 
-    const toolUse = response.content.find(b => b.type === 'tool_use')
-    if (!toolUse || toolUse.type !== 'tool_use') {
+    if (response.stop_reason === 'max_tokens') {
+      return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
+    }
+    const out = parseStructuredOutput<ThemeOutput>(response)
+    if (!out) {
       return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
     }
-    const out = toolUse.input as ThemeOutput
     const themes = Array.isArray(out.themes) ? out.themes.slice(0, 1) : []
 
     // Non-lead members become concept jump chips; the lead is the anchor concept.
@@ -796,7 +804,7 @@ export async function generateThemes(): Promise<GenResult> {
 
 const LOCATE_SYSTEM_PROMPT = `Du erhältst den Volltext eines Nuggets (einer Notiz) und die Beschreibung eines Denkanstoßes (einer gedanklichen Spannung), der sich auf dieses Nugget bezieht. Finde die EINE Textstelle im Nugget, auf die sich der Denkanstoß am direktesten bezieht.
 
-Gib über das Werkzeug locate_passage ausschließlich ein WÖRTLICHES, zusammenhängendes Zitat aus dem Nugget-Text zurück:
+Gib im Feld "quote" ausschließlich ein WÖRTLICHES, zusammenhängendes Zitat aus dem Nugget-Text zurück:
 - ein bis zwei Sätze, ZEICHENGENAU aus dem Text kopiert (gleiche Groß-/Kleinschreibung, Satzzeichen, Umlaute) — keine Umformulierung, keine Auslassungen (…), keine umschließenden Anführungszeichen.
 - Das Zitat MUSS als exakte Teilzeichenkette im gelieferten Nugget-Text vorkommen.
 - Wähle die kürzeste, prägnanteste Stelle, die den Kern trifft.
@@ -859,20 +867,19 @@ export async function locateInsightPassage(
       model: CLAUDE_MODEL,
       max_tokens: 512,
       system: LOCATE_SYSTEM_PROMPT,
-      tools: [
-        {
-          name: 'locate_passage',
-          description: 'Return the single verbatim passage from the nugget text the insight is about (empty if none fits).',
-          input_schema: {
-            type: 'object' as const,
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
             properties: {
               quote: { type: 'string', description: 'Verbatim, character-exact substring of the nugget text (1–2 sentences); empty string if no passage fits.' },
             },
             required: ['quote'],
+            additionalProperties: false,
           },
         },
-      ],
-      tool_choice: { type: 'tool', name: 'locate_passage' },
+      },
       messages: [{ role: 'user', content: userMessage }],
     })
 
@@ -885,9 +892,9 @@ export async function locateInsightPassage(
       },
     })
 
-    const toolUse = response.content.find(b => b.type === 'tool_use')
-    if (!toolUse || toolUse.type !== 'tool_use') return { ok: true, anchor: null }
-    const quote = (toolUse.input as { quote?: unknown }).quote
+    if (response.stop_reason === 'max_tokens') return { ok: true, anchor: null }
+    const out = parseStructuredOutput<{ quote?: unknown }>(response)
+    const quote = out?.quote
     if (typeof quote !== 'string') return { ok: true, anchor: null }
 
     return { ok: true, anchor: buildAnchor(nugget.contentPlain, quote) }

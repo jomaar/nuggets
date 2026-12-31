@@ -22,7 +22,7 @@
  */
 import { createHash } from 'crypto'
 import { prisma } from '@/lib/prisma'
-import { anthropic, CLAUDE_FAST_MODEL, describeAiError } from '@/lib/anthropic'
+import { anthropic, CLAUDE_FAST_MODEL, describeAiError, parseStructuredOutput } from '@/lib/anthropic'
 import { buildAnchor } from '@/lib/textAnchor'
 import { extractMarks } from '@/lib/marks'
 import { embedTexts, packVector, EMBED_MODEL, EMBED_DIM } from '@/lib/embeddings'
@@ -38,32 +38,31 @@ const SEGMENT_SYSTEM_PROMPT = `Du hilfst dabei, ein Nugget (eine Notiz) für ein
 
 Finde bis zu {maxUnits} inhaltlich eigenständige Gedanken/Aussagen im Text — Stellen, an denen jeweils EIN abgeschlossener Gedanke steht (ein bis wenige Sätze), der auch isoliert für sich verständlich ist.
 
-Gib für jeden Gedanken über das Werkzeug save_units zurück:
+Gib für jeden Gedanken im Feld "units" des JSON-Objekts zurück:
 - quote: ein WÖRTLICHES, zusammenhängendes Zitat aus dem Text — ZEICHENGENAU kopiert (gleiche Groß-/Kleinschreibung, Satzzeichen, Umlaute), keine Umformulierung, keine Auslassungen (…), keine umschließenden Anführungszeichen. Das Zitat MUSS als exakte Teilzeichenkette im gelieferten Text vorkommen.
 - gloss: ein sehr kurzes Schlagwort für den Gedanken (wenige Worte, kein ganzer Satz), z. B. "Demut als Vorbedingung fürs Gebet".
 
 Wähle nur Stellen, die für eine spätere Suche wirklich lohnend sind — keine reinen Übergangssätze, keine bloßen Aufzählungen ohne eigenen Gehalt. Ist der Text zu kurz oder zu homogen für mehrere eigenständige Gedanken, gib entsprechend weniger zurück (auch nur einen oder gar keinen).`
 
-const SEGMENT_TOOL = {
-  name: 'save_units',
-  description: 'Return the distinct, independently meaningful thoughts found in the nugget text, each as a verbatim quote plus a short label.',
-  input_schema: {
-    type: 'object' as const,
-    properties: {
-      units: {
-        type: 'array' as const,
-        items: {
-          type: 'object' as const,
-          properties: {
-            quote: { type: 'string' as const, description: 'Verbatim, character-exact substring of the nugget text.' },
-            gloss: { type: 'string' as const, description: 'A short label for the thought (a few words, not a sentence).' },
-          },
-          required: ['quote', 'gloss'],
+const SEGMENT_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    units: {
+      type: 'array',
+      description: 'Distinct, independently meaningful thoughts found in the nugget text, each as a verbatim quote plus a short label.',
+      items: {
+        type: 'object',
+        properties: {
+          quote: { type: 'string', description: 'Verbatim, character-exact substring of the nugget text.' },
+          gloss: { type: 'string', description: 'A short label for the thought (a few words, not a sentence).' },
         },
+        required: ['quote', 'gloss'],
+        additionalProperties: false,
       },
     },
-    required: ['units'],
   },
+  required: ['units'],
+  additionalProperties: false,
 }
 
 export interface SegmentedUnit {
@@ -119,8 +118,12 @@ export async function segmentNuggetProse(nuggetId: string, contentPlain: string)
       // chasing max_tokens upward again.
       max_tokens: 16000,
       system,
-      tools: [SEGMENT_TOOL],
-      tool_choice: { type: 'tool', name: 'save_units' },
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: SEGMENT_OUTPUT_SCHEMA,
+        },
+      },
       messages: [{ role: 'user', content: text }],
     })
 
@@ -135,9 +138,12 @@ export async function segmentNuggetProse(nuggetId: string, contentPlain: string)
       })
       .catch(() => { /* nugget deleted mid-flight — token booking is best-effort */ })
 
-    const toolUse = response.content.find(b => b.type === 'tool_use')
-    if (!toolUse || toolUse.type !== 'tool_use') return []
-    const raw = (toolUse.input as { units?: unknown }).units
+    if (response.stop_reason === 'max_tokens') {
+      console.warn(`[knowledgeUnits] nugget ${nuggetId}: segmentation truncated at max_tokens`)
+      return []
+    }
+    const out = parseStructuredOutput<{ units?: unknown }>(response)
+    const raw = out?.units
     if (!Array.isArray(raw)) return []
 
     const units: SegmentedUnit[] = []
