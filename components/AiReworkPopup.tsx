@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { X, Sparkles } from 'lucide-react'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
 import { AiUsageBadge } from '@/components/AiUsageToast'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import type { AiUsageSummary } from '@/lib/aiUsage'
 
 /**
@@ -51,7 +51,12 @@ export default function AiReworkPopup({ selectedText, onClose, onReplace }: AiRe
       const res = await fetch('/api/rework', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: selectedText, prompt, provider }),
+        body: JSON.stringify({
+          text: selectedText,
+          prompt,
+          provider,
+          localModel: getSavedLocalModel() || undefined,
+        }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data?.error || 'Fehler')

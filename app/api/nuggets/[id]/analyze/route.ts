@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isOwner } from '@/lib/auth'
 import { extractAndLinkConcepts } from '@/lib/concepts'
-import { parseProviderChoice } from '@/lib/aiUsage'
+import { parseLocalModel, parseProviderChoice } from '@/lib/aiUsage'
 
 // POST /api/nuggets/:id/analyze — run the concept analysis on demand (owner-only).
 // Serves both the deferred "Sammelmodus" nugget (never analysed) and a later
@@ -24,8 +24,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const { id: nuggetId } = await params
 
-  const body = await req.json().catch(() => ({})) as { provider?: unknown }
+  const body = await req.json().catch(() => ({})) as { provider?: unknown; localModel?: unknown }
   const provider = parseProviderChoice(body?.provider)
+  const localModel = parseLocalModel(body?.localModel)
 
   const nugget = await prisma.nugget.findUnique({
     where: { id: nuggetId },
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     domainId: nugget.domainId,
     reviseContent: false,
     provider,
+    localModel,
   })
 
   if (!extraction.ok) {

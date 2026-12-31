@@ -3,8 +3,10 @@
 import { parseProviderChoice, type AiUsageSummary, type LlmProviderChoice } from '@/lib/aiUsage'
 
 const PROVIDER_STORAGE_KEY = 'nuggets-llm-provider'
+const LOCAL_MODEL_STORAGE_KEY = 'nuggets-llm-local-model'
 const LAST_USAGE_STORAGE_KEY = 'nuggets-last-ai-usage'
 const PROVIDER_CHANGE_EVENT = 'nuggets:llm-provider-change'
+const LOCAL_MODEL_CHANGE_EVENT = 'nuggets:llm-local-model-change'
 const USAGE_EVENT = 'nuggets:ai-usage'
 
 export function getSavedProviderChoice(): LlmProviderChoice {
@@ -41,6 +43,46 @@ export function subscribeProviderChoice(listener: (choice: LlmProviderChoice) =>
   window.addEventListener('storage', onStorage)
   return () => {
     window.removeEventListener(PROVIDER_CHANGE_EVENT, onCustom)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
+export function getSavedLocalModel(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    return (window.localStorage.getItem(LOCAL_MODEL_STORAGE_KEY) ?? '').trim()
+  } catch {
+    return ''
+  }
+}
+
+export function saveLocalModel(model: string): void {
+  if (typeof window === 'undefined') return
+  const clean = model.trim()
+  try {
+    if (clean) window.localStorage.setItem(LOCAL_MODEL_STORAGE_KEY, clean)
+    else window.localStorage.removeItem(LOCAL_MODEL_STORAGE_KEY)
+  } catch {
+    /* ignore private-mode storage errors */
+  }
+  window.dispatchEvent(new CustomEvent<string>(LOCAL_MODEL_CHANGE_EVENT, { detail: clean }))
+}
+
+export function subscribeLocalModel(listener: (model: string) => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const onCustom = (e: Event) => {
+    const detail = (e as CustomEvent<string>).detail
+    listener(typeof detail === 'string' ? detail.trim() : '')
+  }
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === LOCAL_MODEL_STORAGE_KEY) {
+      listener((e.newValue ?? '').trim())
+    }
+  }
+  window.addEventListener(LOCAL_MODEL_CHANGE_EVENT, onCustom)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(LOCAL_MODEL_CHANGE_EVENT, onCustom)
     window.removeEventListener('storage', onStorage)
   }
 }

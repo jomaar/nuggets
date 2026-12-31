@@ -254,7 +254,7 @@ interface TensionOutput {
  * between how different nuggets read the same concept. Needs ≥2 readings. The
  * cache/sweep/token machinery lives in `generateForConcept`.
  */
-export function generateTensions(conceptId: string, provider?: LlmProviderChoice): Promise<GenResult> {
+export function generateTensions(conceptId: string, provider?: LlmProviderChoice, localModel?: string): Promise<GenResult> {
   return generateForConcept(conceptId, 'tension', 2, async distilled => {
     try {
       const llmRes = await generateStructuredLlmReply<TensionOutput>({
@@ -285,6 +285,7 @@ export function generateTensions(conceptId: string, provider?: LlmProviderChoice
         },
         maxTokens: 2048,
         provider,
+        localModel,
         anthropicModel: CLAUDE_MODEL,
         operation: 'Insights (Spannung)',
       })
@@ -352,7 +353,7 @@ interface QuestionOutput {
  * and the whole cache/sweep/token backbone with the tension engine; only the
  * prompt, tool schema and index→nuggetId mapping differ.
  */
-export function generateQuestions(conceptId: string, provider?: LlmProviderChoice): Promise<GenResult> {
+export function generateQuestions(conceptId: string, provider?: LlmProviderChoice, localModel?: string): Promise<GenResult> {
   return generateForConcept(conceptId, 'question', 1, async distilled => {
     try {
       const llmRes = await generateStructuredLlmReply<QuestionOutput>({
@@ -386,6 +387,7 @@ export function generateQuestions(conceptId: string, provider?: LlmProviderChoic
         },
         maxTokens: 2048,
         provider,
+        localModel,
         anthropicModel: CLAUDE_MODEL,
         operation: 'Insights (Offene Frage)',
       })
@@ -537,7 +539,7 @@ interface BridgeOutput {
  * cache/sweep/token backbone via `cacheOrGenerate`; only the distillation, hash and
  * prompt differ from the reading-based engines.
  */
-export async function generateBridges(conceptId: string, provider?: LlmProviderChoice): Promise<GenResult> {
+export async function generateBridges(conceptId: string, provider?: LlmProviderChoice, localModel?: string): Promise<GenResult> {
   if (!hasAnyLlmConfigured()) {
     return { ok: false, error: 'KI nicht konfiguriert (kein Anbieter hinterlegt).' }
   }
@@ -583,6 +585,7 @@ export async function generateBridges(conceptId: string, provider?: LlmProviderC
         },
         maxTokens: 2048,
         provider,
+        localModel,
         anthropicModel: CLAUDE_MODEL,
         operation: 'Insights (Brücke)',
       })
@@ -677,6 +680,7 @@ async function synthesizeTheme(
   community: ConceptCommunity,
   descriptions: Map<string, string>,
   provider?: LlmProviderChoice,
+  localModel?: string,
 ): Promise<Synthesis> {
   try {
     const memberList = community.members
@@ -710,6 +714,7 @@ async function synthesizeTheme(
       },
       maxTokens: 2048,
       provider,
+      localModel,
       anthropicModel: CLAUDE_MODEL,
       operation: 'Insights (Themen)',
     })
@@ -742,7 +747,7 @@ async function synthesizeTheme(
   }
 }
 
-export async function generateThemes(provider?: LlmProviderChoice): Promise<GenResult> {
+export async function generateThemes(provider?: LlmProviderChoice, localModel?: string): Promise<GenResult> {
   if (!hasAnyLlmConfigured()) {
     return { ok: false, error: 'KI nicht konfiguriert (kein Anbieter hinterlegt).' }
   }
@@ -778,7 +783,7 @@ export async function generateThemes(provider?: LlmProviderChoice): Promise<GenR
       continue
     }
 
-    const synth = await synthesizeTheme(community, descriptions, provider)
+    const synth = await synthesizeTheme(community, descriptions, provider, localModel)
     if (!synth.ok) return { ok: false, error: synth.error }
     totalIn += synth.inputTokens
     totalOut += synth.outputTokens

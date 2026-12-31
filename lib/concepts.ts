@@ -74,6 +74,8 @@ interface ExtractionOptions {
   aiHint?: string
   /** Optional per-operation LLM provider ('auto' | 'local' | 'anthropic' | 'gemini'). */
   provider?: LlmProviderChoice
+  /** Optional explicit LM Studio model ID on the Mac (auto-loaded over Tailscale if needed). */
+  localModel?: string
 }
 
 interface ExistingConceptsArg {
@@ -180,7 +182,7 @@ export async function extractAndLinkConcepts(
   }
   if (!text.trim()) return { ok: true }
 
-  const { domainId, reviseContent, aiHint, provider } = options
+  const { domainId, reviseContent, aiHint, provider, localModel } = options
 
   try {
     // Cross-domain NEL (2026-07-25): every concept in the graph is offered for
@@ -306,6 +308,7 @@ export async function extractAndLinkConcepts(
       },
       maxTokens: reviseContent ? 8192 : 4096,
       provider,
+      localModel,
       anthropicModel: CLAUDE_MODEL,
       operation: reviseContent ? 'Analyse & Überarbeitung' : 'Konzept-Analyse',
     })

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { generateTensions, generateQuestions, generateBridges, generateThemes } from '@/lib/insights'
-import { hasAnyLlmConfigured, parseProviderChoice } from '@/lib/llm'
+import { hasAnyLlmConfigured, parseLocalModel, parseProviderChoice } from '@/lib/llm'
 import { serializeInsight } from '../serialize'
 
 /** Returns true if the request carries a valid owner session cookie. */
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'KI nicht konfiguriert' }, { status: 503 })
   }
 
-  let body: { kind?: unknown; conceptId?: unknown; provider?: unknown }
+  let body: { kind?: unknown; conceptId?: unknown; provider?: unknown; localModel?: unknown }
   try {
     body = await req.json()
   } catch {
@@ -31,6 +31,7 @@ export async function POST(req: NextRequest) {
   const kind = typeof body.kind === 'string' ? body.kind : ''
   const conceptId = typeof body.conceptId === 'string' ? body.conceptId.trim() : ''
   const provider = parseProviderChoice(body.provider)
+  const localModel = parseLocalModel(body.localModel)
   if (kind !== 'tension' && kind !== 'question' && kind !== 'bridge' && kind !== 'theme') {
     return NextResponse.json({ error: `Unbekannte Insight-Art: ${kind}` }, { status: 400 })
   }
@@ -40,10 +41,10 @@ export async function POST(req: NextRequest) {
   }
 
   const result =
-    kind === 'theme' ? await generateThemes(provider)
-    : kind === 'question' ? await generateQuestions(conceptId, provider)
-    : kind === 'bridge' ? await generateBridges(conceptId, provider)
-    : await generateTensions(conceptId, provider)
+    kind === 'theme' ? await generateThemes(provider, localModel)
+    : kind === 'question' ? await generateQuestions(conceptId, provider, localModel)
+    : kind === 'bridge' ? await generateBridges(conceptId, provider, localModel)
+    : await generateTensions(conceptId, provider, localModel)
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 502 })
   return NextResponse.json({
     insights: result.insights.map(serializeInsight),

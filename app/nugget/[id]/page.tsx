@@ -15,7 +15,7 @@ import NuggetGlossaryModal from '@/components/NuggetGlossaryModal'
 import NuggetMarksSheet, { type DocumentMarkEntry } from '@/components/NuggetMarksSheet'
 import { useSpeech } from '@/components/useSpeech'
 import { FloatingSpeechToggle } from '@/components/SpeechPlayer'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import type { LlmProviderChoice } from '@/lib/aiUsage'
 import { useSelectionRange } from '@/components/useSelectionRange'
 import { useNearbySourceHighlight } from '@/components/useNearbySourceHighlight'
@@ -1439,7 +1439,10 @@ export default function NuggetDetailPage() {
       const res = await fetch(`/api/nuggets/${id}/analyze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: provider ?? 'auto' }),
+        body: JSON.stringify({
+          provider: provider ?? 'auto',
+          localModel: getSavedLocalModel() || undefined,
+        }),
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) setAnalyzeError(body.error ?? `Analyse fehlgeschlagen (HTTP ${res.status}).`)

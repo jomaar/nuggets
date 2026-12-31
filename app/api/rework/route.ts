@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { CLAUDE_MODEL } from '@/lib/anthropic'
-import { generateLlmReply, parseProviderChoice } from '@/lib/llm'
+import { generateLlmReply, parseLocalModel, parseProviderChoice } from '@/lib/llm'
 
 /** Returns true if the request carries a valid owner session cookie. */
 function isOwner(req: NextRequest): boolean {
@@ -35,7 +35,7 @@ Behalte die ursprüngliche Bedeutung bei, sofern die Anweisung nichts anderes ve
 export async function POST(req: NextRequest) {
   if (!isOwner(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  let body: { text?: unknown; prompt?: unknown; provider?: unknown }
+  let body: { text?: unknown; prompt?: unknown; provider?: unknown; localModel?: unknown }
   try {
     body = await req.json()
   } catch {
@@ -45,6 +45,7 @@ export async function POST(req: NextRequest) {
   const text = typeof body.text === 'string' ? body.text.trim() : ''
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
   const provider = parseProviderChoice(body.provider)
+  const localModel = parseLocalModel(body.localModel)
   if (!text) return NextResponse.json({ error: 'Kein Text markiert' }, { status: 400 })
 
   try {
@@ -59,6 +60,7 @@ export async function POST(req: NextRequest) {
       maxTokens: MAX_TOKENS,
       temperature: 0.3,
       provider,
+      localModel,
       anthropicModel: CLAUDE_MODEL,
       operation: 'Passage überarbeiten',
     })

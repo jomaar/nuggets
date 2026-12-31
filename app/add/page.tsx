@@ -11,7 +11,7 @@ import DomainChips from '@/components/DomainChips'
 import TextStatsBar from '@/components/TextStatsBar'
 import GoogleDocPicker, { type PickedGoogleDoc } from '@/components/GoogleDocPicker'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import { useOwner } from '@/components/OwnerContext'
 import { getLastDomainSlug, setLastDomainSlug } from '@/lib/lastDomain'
 import { takeToolsHandoff } from '@/lib/toolsHandoff'
@@ -326,6 +326,7 @@ export default function AddPage() {
           reviseContent: analyzeNow && reviseContent,
           aiHint: analyzeNow ? (aiHint.trim() || null) : null,
           provider: analyzeNow ? provider : undefined,
+          localModel: analyzeNow ? (getSavedLocalModel() || undefined) : undefined,
         }),
       })
       // Stay on the freshly created nugget's read view so the user can see how

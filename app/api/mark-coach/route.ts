@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { isOwner } from '@/lib/auth'
 import { parseMarkScheme } from '@/lib/marking'
 import { listMarkTemplates } from '@/lib/markTemplates'
-import { generateLlmReply, parseProviderChoice, type LlmMessage } from '@/lib/llm'
+import { generateLlmReply, parseLocalModel, parseProviderChoice, type LlmMessage } from '@/lib/llm'
 import {
   buildDimensionReferenceBlock,
   parseMarkCoachResponse,
@@ -82,6 +82,7 @@ export async function POST(req: NextRequest) {
     previousAdviceSummary?: unknown
     history?: unknown
     provider?: unknown
+    localModel?: unknown
   }
   try {
     body = await req.json()
@@ -103,6 +104,7 @@ export async function POST(req: NextRequest) {
       ? body.previousAdviceSummary.trim().slice(0, 3000)
       : ''
   const provider = parseProviderChoice(body.provider)
+  const localModel = parseLocalModel(body.localModel)
 
   if (!nuggetId || !selectedText) {
     return NextResponse.json(
@@ -198,6 +200,7 @@ export async function POST(req: NextRequest) {
         maxTokens: 2048,
         temperature: 0.35,
         provider,
+        localModel,
         operation: 'Markier-Coach Nachfrage',
       })
       return NextResponse.json({
@@ -224,6 +227,7 @@ export async function POST(req: NextRequest) {
       maxTokens: 2400,
       temperature: 0.25,
       provider,
+      localModel,
       operation: 'Markier-Coach',
     })
 

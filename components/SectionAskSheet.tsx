@@ -6,7 +6,7 @@ import { commentMarkdownToHtml } from '@/lib/content'
 import type { AnchorToken } from '@/lib/bookmarkLink'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
 import { AiUsageBadge } from '@/components/AiUsageToast'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import type { AiUsageSummary } from '@/lib/aiUsage'
 
 export interface AskSectionTarget {
@@ -113,6 +113,7 @@ export default function SectionAskSheet({
           question: q,
           history,
           provider,
+          localModel: getSavedLocalModel() || undefined,
         }),
       })
       const data = await res.json().catch(() => ({}))

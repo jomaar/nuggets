@@ -32,6 +32,14 @@ export function parseProviderChoice(value: unknown): LlmProviderChoice {
   return 'auto'
 }
 
+/** Sanitize an optional LM Studio model identifier passed from the UI picker. */
+export function parseLocalModel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 200) return undefined
+  return trimmed
+}
+
 interface ModelRates {
   /** USD per 1,000,000 input tokens */
   inputPerM: number

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { isOwner } from '@/lib/auth'
 import { CLAUDE_MODEL } from '@/lib/anthropic'
 import { htmlToMarkdown } from '@/lib/content'
-import { generateLlmReply, parseProviderChoice } from '@/lib/llm'
+import { generateLlmReply, parseLocalModel, parseProviderChoice } from '@/lib/llm'
 import { buildDocumentReworkInstruction } from '@/lib/documentRework'
 
 export const dynamic = 'force-dynamic'
@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
     prompt?: unknown
     title?: unknown
     provider?: unknown
+    localModel?: unknown
   }
   try {
     body = await req.json()
@@ -86,6 +87,7 @@ export async function POST(req: NextRequest) {
       : ''
   const title = typeof body.title === 'string' ? body.title.trim() : ''
   const provider = parseProviderChoice(body.provider)
+  const localModel = parseLocalModel(body.localModel)
 
   const instructions = buildDocumentReworkInstruction(actionIds, customPrompt)
   const userMessage = [
@@ -137,6 +139,7 @@ export async function POST(req: NextRequest) {
           maxTokens: 8192,
           temperature: 0.3,
           provider,
+          localModel,
           anthropicModel: CLAUDE_MODEL,
           timeoutMs: REWORK_TIMEOUT_MS,
           operation: 'Komplett-Überarbeitung',

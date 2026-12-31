@@ -15,7 +15,7 @@ import { commentMarkdownToHtml } from '@/lib/content'
 import { openKnowledgeCompass } from '@/components/KnowledgeCompass'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
 import { AiUsageBadge } from '@/components/AiUsageToast'
-import { getSavedProviderChoice, recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, getSavedProviderChoice, recordAiUsage } from '@/lib/aiTelemetry'
 import type { AiUsageSummary, LlmProviderChoice } from '@/lib/aiUsage'
 
 interface FollowUpTurn {
@@ -91,6 +91,7 @@ export default function MarkCoachSheet({
         selectedText: target.selectedText,
         surroundingText: target.surroundingText,
         provider: requestedProvider,
+        localModel: getSavedLocalModel() || undefined,
       }),
     })
       .then(async res => {
@@ -224,6 +225,7 @@ export default function MarkCoachSheet({
           previousAdviceSummary: summary,
           history,
           provider,
+          localModel: getSavedLocalModel() || undefined,
         }),
       })
       const data = await res.json().catch(() => ({}))

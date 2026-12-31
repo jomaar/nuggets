@@ -1,6 +1,7 @@
 import { anthropic, CLAUDE_STUDY_MODEL, describeAiError, parseStructuredOutput } from '@/lib/anthropic'
 import {
   buildAiUsageSummary,
+  parseLocalModel,
   parseProviderChoice,
   type AiUsageSummary,
   type LlmProviderChoice,
@@ -8,7 +9,14 @@ import {
 } from '@/lib/aiUsage'
 
 export type { LlmProviderName, LlmProviderChoice, AiUsageSummary }
-export { parseProviderChoice }
+export { parseProviderChoice, parseLocalModel }
+
+export interface LocalModelInfo {
+  id: string
+  state: 'loaded' | 'not-loaded' | 'unknown'
+  quantization?: string
+  maxContextLength?: number
+}
 
 /**
  * Provider-independent chat & structured-JSON completion layer for Nuggets.
@@ -45,6 +53,8 @@ export interface LlmChatRequest {
   temperature?: number
   /** Optional per-operation provider override ('auto' | 'local' | 'anthropic' | 'gemini'). */
   provider?: LlmProviderChoice
+  /** Optional explicit LM Studio model ID on the Mac (auto-loaded via /api/v1/models/load if needed). */
+  localModel?: string
   /** Optional per-call timeout override (ms) for slower local/Gemini jobs. */
   timeoutMs?: number
   /** Optional Anthropic model override (defaults to `CLAUDE_STUDY_MODEL` when `LLM_ANTHROPIC_MODEL` is unset). */
@@ -78,6 +88,7 @@ export interface LlmStructuredRequest {
   schema: Record<string, unknown>
   maxTokens?: number
   provider?: LlmProviderChoice
+  localModel?: string
   anthropicModel?: string
   geminiThinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH'
   timeoutMs?: number
@@ -98,7 +109,8 @@ export interface LlmStructuredResponse<T> {
 
 const DEFAULT_MAX_TOKENS = 4096
 const DEFAULT_TEMPERATURE = 0.35
-const LOCAL_PROBE_TIMEOUT_MS = 2000
+const LOCAL_PROBE_TIMEOUT_MS = 3500
+const LOCAL_LOAD_TIMEOUT_MS = 60_000
 // Interactive local calls fail over to Cloud before nginx's proxy_read_timeout
 // can turn a stalled local GPU into a 504; batch/SSE callers pass a larger timeoutMs.
 const LOCAL_CHAT_TIMEOUT_MS = 55_000
@@ -187,35 +199,284 @@ async function readGeminiError(res: Response): Promise<string> {
   return `Gemini antwortete mit HTTP ${res.status}.`
 }
 
+/** Derive the LM Studio server root URL (without `/v1`) for `/api/v0/models` & `/api/v1/models/load`. */
+function getLocalRootUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/v1\/?$/i, '').replace(/\/+$/, '')
+}
+
+function isEmbeddingModel(id: string, type?: string): boolean {
+  if (type && /embed/i.test(type)) return true
+  return /embed|bge|nomic|e5-/i.test(id)
+}
+
+interface LocalProbeResult {
+  reachable: boolean
+  models: LocalModelInfo[]
+  activeModel: string | null
+  error: string | null
+}
+
 /**
- * Probe the local LM Studio endpoint quickly to verify reachability and pick
- * an already-loaded chat model without triggering model swaps on 36 GB RAM.
+ * Probe the remote LM Studio server (e.g. Mac reachable from netcup VPS over
+ * Tailscale) for ALL downloaded chat/LLM models, distinguishing currently
+ * loaded models from on-demand downloadable/loadable ones.
+ *
+ * Probes LM Studio's REST API (`/api/v0/models` → `/api/v1/models`) first so
+ * unloaded models are visible and loadable on demand, falling back to
+ * OpenAI-compatible `/v1/models`.
  */
-async function resolveLocalModel(baseUrl: string): Promise<string | null> {
-  const configuredModel = process.env.LLM_LOCAL_MODEL?.trim()
+async function probeLocalModels(baseUrl: string): Promise<LocalProbeResult> {
+  const rootUrl = getLocalRootUrl(baseUrl)
+  const headers = getLocalAuthHeaders()
+  const configuredModel = process.env.LLM_LOCAL_MODEL?.trim() || null
+
+  const fetchJson = async (url: string): Promise<{ status: number; json: unknown } | null> => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), LOCAL_PROBE_TIMEOUT_MS)
+    try {
+      const res = await fetch(url, { method: 'GET', headers, signal: controller.signal })
+      if (res.status === 401 || res.status === 403) {
+        return { status: res.status, json: null }
+      }
+      if (!res.ok) return { status: res.status, json: null }
+      const json = await res.json().catch(() => null)
+      return { status: res.status, json }
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const finalize = (rawList: LocalModelInfo[]): LocalProbeResult => {
+    const dedup = new Map<string, LocalModelInfo>()
+    for (const item of rawList) {
+      if (!item.id) continue
+      const existing = dedup.get(item.id)
+      // Prefer 'loaded' entry if a model appears twice
+      if (!existing || (existing.state !== 'loaded' && item.state === 'loaded')) {
+        dedup.set(item.id, item)
+      }
+    }
+    const models = [...dedup.values()].sort((a, b) => {
+      if (a.state === 'loaded' && b.state !== 'loaded') return -1
+      if (b.state === 'loaded' && a.state !== 'loaded') return 1
+      if (configuredModel && a.id === configuredModel) return -1
+      if (configuredModel && b.id === configuredModel) return 1
+      return a.id.localeCompare(b.id)
+    })
+    const loaded = models.find(m => m.state === 'loaded')
+    const preferred = configuredModel ? models.find(m => m.id === configuredModel) : undefined
+    const activeModel = loaded?.id ?? preferred?.id ?? models[0]?.id ?? configuredModel
+    return { reachable: true, models, activeModel, error: null }
+  }
+
+  // 1. LM Studio v0 REST API (lists loaded + not-loaded models with metadata)
+  const v0 = await fetchJson(`${rootUrl}/api/v0/models`)
+  if (v0 === null) {
+    return { reachable: false, models: [], activeModel: null, error: 'Offline / nicht erreichbar' }
+  }
+  if (v0.status === 401 || v0.status === 403) {
+    return { reachable: false, models: [], activeModel: null, error: 'Auth-Fehler (LM_API_TOKEN prüfen)' }
+  }
+  if (v0.status === 200 && v0.json && typeof v0.json === 'object') {
+    const data = (v0.json as { data?: unknown[] }).data
+    if (Array.isArray(data)) {
+      const parsed: LocalModelInfo[] = []
+      for (const entry of data) {
+        if (!entry || typeof entry !== 'object') continue
+        const rec = entry as Record<string, unknown>
+        const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+        const type = typeof rec.type === 'string' ? rec.type : undefined
+        if (!id || isEmbeddingModel(id, type)) continue
+        const state =
+          rec.state === 'loaded' ? 'loaded'
+          : rec.state === 'not-loaded' ? 'not-loaded'
+          : 'unknown'
+        parsed.push({
+          id,
+          state,
+          quantization: typeof rec.quantization === 'string' ? rec.quantization : undefined,
+          maxContextLength: typeof rec.max_context_length === 'number' ? rec.max_context_length : undefined,
+        })
+      }
+      return finalize(parsed)
+    }
+  }
+
+  // 2. LM Studio v1 REST API (`GET /api/v1/models`)
+  const v1Api = await fetchJson(`${rootUrl}/api/v1/models`)
+  if (v1Api && (v1Api.status === 401 || v1Api.status === 403)) {
+    return { reachable: false, models: [], activeModel: null, error: 'Auth-Fehler (LM_API_TOKEN prüfen)' }
+  }
+  if (v1Api && v1Api.status === 200 && v1Api.json && typeof v1Api.json === 'object') {
+    const body = v1Api.json as { models?: unknown[]; data?: unknown[] }
+    const list = Array.isArray(body.models) ? body.models : Array.isArray(body.data) ? body.data : null
+    if (list) {
+      const parsed: LocalModelInfo[] = []
+      for (const entry of list) {
+        if (!entry || typeof entry !== 'object') continue
+        const rec = entry as Record<string, unknown>
+        const id =
+          (typeof rec.key === 'string' && rec.key.trim()) ||
+          (typeof rec.id === 'string' && rec.id.trim()) ||
+          ''
+        const type = typeof rec.type === 'string' ? rec.type : undefined
+        if (!id || isEmbeddingModel(id, type)) continue
+        const loadedInstances = Array.isArray(rec.loaded_instances) ? rec.loaded_instances : null
+        const state =
+          rec.state === 'loaded' || (loadedInstances && loadedInstances.length > 0)
+            ? 'loaded'
+            : rec.state === 'not-loaded' || (loadedInstances && loadedInstances.length === 0)
+              ? 'not-loaded'
+              : 'unknown'
+        parsed.push({
+          id,
+          state,
+          quantization:
+            typeof rec.quantization === 'string'
+              ? rec.quantization
+              : typeof (rec.quantization as { name?: unknown } | undefined)?.name === 'string'
+                ? String((rec.quantization as { name: string }).name)
+                : undefined,
+          maxContextLength: typeof rec.max_context_length === 'number' ? rec.max_context_length : undefined,
+        })
+      }
+      return finalize(parsed)
+    }
+  }
+
+  // 3. Fallback: OpenAI-compatible `GET /v1/models`
+  const oai = await fetchJson(`${baseUrl}/models`)
+  if (!oai) {
+    return { reachable: false, models: [], activeModel: null, error: 'Offline / nicht erreichbar' }
+  }
+  if (oai.status === 401 || oai.status === 403) {
+    return { reachable: false, models: [], activeModel: null, error: 'Auth-Fehler (LM_API_TOKEN prüfen)' }
+  }
+  if (oai.status !== 200 || !oai.json || typeof oai.json !== 'object') {
+    return { reachable: false, models: [], activeModel: null, error: `HTTP ${oai.status}` }
+  }
+  const data = (oai.json as { data?: { id?: string }[] }).data ?? []
+  const parsed: LocalModelInfo[] = data
+    .map(m => (typeof m?.id === 'string' ? m.id.trim() : ''))
+    .filter(id => Boolean(id) && !isEmbeddingModel(id))
+    .map(id => ({ id, state: 'unknown' as const }))
+  return finalize(parsed)
+}
+
+/**
+ * Load a specific model in LM Studio on the Mac via `POST /api/v1/models/load`
+ * (or rely on LM Studio's JIT loading if the server does not expose the v1 load
+ * endpoint). Safe to call even if the model is already loaded (no-op).
+ */
+export async function loadLocalModel(
+  modelId: string,
+): Promise<{ ok: true; model: string; alreadyLoaded?: boolean; loadTimeSeconds?: number; jitFallback?: boolean } | { ok: false; error: string }> {
+  const baseUrl = getLocalBaseUrl()
+  if (!baseUrl) {
+    return { ok: false, error: 'LM Studio (LLM_LOCAL_BASE_URL) ist nicht konfiguriert.' }
+  }
+  const cleanModel = parseLocalModel(modelId)
+  if (!cleanModel) {
+    return { ok: false, error: 'Kein gültiger Modellname angegeben.' }
+  }
+
+  const probe = await probeLocalModels(baseUrl)
+  if (!probe.reachable) {
+    return { ok: false, error: probe.error || 'LM Studio auf dem Mac ist derzeit nicht erreichbar.' }
+  }
+
+  const match = probe.models.find(m => m.id === cleanModel)
+  if (match?.state === 'loaded') {
+    return { ok: true, model: cleanModel, alreadyLoaded: true }
+  }
+
+  const rootUrl = getLocalRootUrl(baseUrl)
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), LOCAL_PROBE_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), LOCAL_LOAD_TIMEOUT_MS)
   try {
-    const res = await fetch(`${baseUrl}/models`, {
-      method: 'GET',
-      headers: getLocalAuthHeaders(),
+    const payload: Record<string, unknown> = { model: cleanModel }
+    const ctxRaw = Number(process.env.LLM_LOCAL_CONTEXT_LENGTH)
+    if (Number.isFinite(ctxRaw) && ctxRaw >= 2048) {
+      payload.context_length = Math.round(ctxRaw)
+    }
+
+    const res = await fetch(`${rootUrl}/api/v1/models/load`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getLocalAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
       signal: controller.signal,
     })
-    if (!res.ok) return null
-    if (configuredModel) return configuredModel
 
-    const json = (await res.json()) as { data?: { id?: string }[] }
-    const ids = (json.data ?? [])
-      .map(m => m.id?.trim() ?? '')
-      .filter(Boolean)
-    // Skip embedding-only models when auto-picking a chat model.
-    const chatModel = ids.find(id => !/embed|bge|nomic|e5-/i.test(id))
-    return chatModel ?? ids[0] ?? null
-  } catch {
-    return null
+    if (res.status === 404 || res.status === 405) {
+      // Older LM Studio server without /api/v1/models/load — JIT loading on /v1/chat/completions handles it.
+      return { ok: true, model: cleanModel, jitFallback: true }
+    }
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, error: 'LM Studio Auth-Fehler (LM_API_TOKEN prüfen).' }
+    }
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 160)
+      return {
+        ok: false,
+        error: detail
+          ? `LM Studio konnte Modell nicht laden (HTTP ${res.status}: ${detail}).`
+          : `LM Studio konnte Modell nicht laden (HTTP ${res.status}).`,
+      }
+    }
+
+    const json = (await res.json().catch(() => ({}))) as { load_time_seconds?: unknown }
+    const loadTimeSeconds = typeof json.load_time_seconds === 'number' ? json.load_time_seconds : undefined
+    return { ok: true, model: cleanModel, loadTimeSeconds }
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError'
+    return {
+      ok: false,
+      error: isAbort
+        ? 'Zeitüberschreitung beim Laden des Modells in LM Studio (> 60 s).'
+        : 'Verbindung zu LM Studio beim Laden des Modells fehlgeschlagen.',
+    }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Pick the target LM Studio model (explicit user choice → LLM_LOCAL_MODEL →
+ * already-loaded model → first available model) and load it on demand over
+ * Tailscale if it is currently unloaded.
+ */
+async function resolveAndLoadLocalModel(baseUrl: string, requestedModel?: string): Promise<string> {
+  const probe = await probeLocalModels(baseUrl)
+  if (!probe.reachable) {
+    throw new Error(
+      probe.error && probe.error !== 'Offline / nicht erreichbar'
+        ? `LM Studio (Mac): ${probe.error}`
+        : 'LM Studio auf dem Mac ist derzeit nicht erreichbar (Mac schläft oder LM Studio Server gestoppt).',
+    )
+  }
+
+  const explicit = parseLocalModel(requestedModel)
+  const target = explicit || probe.activeModel
+  if (!target) {
+    throw new Error('LM Studio auf dem Mac hat kein passendes LLM-Modell verfügbar.')
+  }
+
+  const info = probe.models.find(m => m.id === target)
+  // If explicitly requested or known to be not-loaded, trigger LM Studio's v1 load API first
+  // so model-loading time doesn't eat into the chat completion timeout.
+  if (info?.state === 'not-loaded' || (explicit && info?.state !== 'loaded')) {
+    const loaded = await loadLocalModel(target)
+    if (!loaded.ok) {
+      throw new Error(loaded.error)
+    }
+  }
+
+  return target
 }
 
 function estimatePromptChars(system: string, messages: LlmMessage[]): number {
@@ -226,10 +487,7 @@ async function callLocal(req: LlmChatRequest): Promise<LlmChatResponse> {
   const baseUrl = getLocalBaseUrl()
   if (!baseUrl) throw new Error('LM Studio (Mac/Tailscale) ist nicht konfiguriert.')
 
-  const model = await resolveLocalModel(baseUrl)
-  if (!model) {
-    throw new Error('LM Studio auf dem Mac ist derzeit nicht erreichbar oder hat kein Modell geladen.')
-  }
+  const model = await resolveAndLoadLocalModel(baseUrl, req.localModel)
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), req.timeoutMs ?? LOCAL_CHAT_TIMEOUT_MS)
@@ -455,9 +713,37 @@ async function callLocalStructured<T>(req: LlmStructuredRequest): Promise<LlmStr
   const baseUrl = getLocalBaseUrl()
   if (!baseUrl) throw new Error('LM Studio (Mac/Tailscale) ist nicht konfiguriert.')
 
-  const model = await resolveLocalModel(baseUrl)
-  if (!model) {
-    throw new Error('LM Studio auf dem Mac ist derzeit nicht erreichbar oder hat kein Modell geladen.')
+  const model = await resolveAndLoadLocalModel(baseUrl, req.localModel)
+
+  // Mirror jafinorg's LocalLlmClient (`json_schema_modus = "prompt"`):
+  // embedding the JSON schema in the system prompt is ~5x faster on Gemma 4
+  // and avoids grammar-sampler lockups on Qwen/thinking models in LM Studio.
+  // Opt into strict response_format via `LLM_LOCAL_JSON_MODE=schema` if desired.
+  const useStrictSchema = process.env.LLM_LOCAL_JSON_MODE?.trim().toLowerCase() === 'schema'
+  const effectiveSystem = useStrictSchema
+    ? req.system
+    : `${req.system}\n\nAntworte ausschließlich mit einem einzelnen validen JSON-Objekt ohne Erklärtext und ohne Markdown-Code-Zäune, das exakt diesem JSON-Schema entspricht:\n${JSON.stringify(req.schema)}`
+
+  const body: Record<string, unknown> = {
+    model,
+    messages: [
+      { role: 'system', content: effectiveSystem },
+      { role: 'user', content: req.userMessage },
+    ],
+    max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
+    temperature: 0.1,
+    reasoning_effort:
+      ((process.env.LLM_LOCAL_REASONING_EFFORT?.trim() as 'none' | 'low' | 'medium' | 'high') || 'none'),
+  }
+  if (useStrictSchema) {
+    body.response_format = {
+      type: 'json_schema',
+      json_schema: {
+        name: req.schemaName,
+        strict: true,
+        schema: req.schema,
+      },
+    }
   }
 
   const controller = new AbortController()
@@ -469,25 +755,7 @@ async function callLocalStructured<T>(req: LlmStructuredRequest): Promise<LlmStr
         'Content-Type': 'application/json',
         ...getLocalAuthHeaders(),
       },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: req.system },
-          { role: 'user', content: req.userMessage },
-        ],
-        max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
-        temperature: 0.2,
-        reasoning_effort:
-          ((process.env.LLM_LOCAL_REASONING_EFFORT?.trim() as 'none' | 'low' | 'medium' | 'high') || 'none'),
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: req.schemaName,
-            strict: true,
-            schema: req.schema,
-          },
-        },
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     })
 
@@ -772,6 +1040,8 @@ export interface LlmStatusReport {
     configured: boolean
     reachable: boolean
     activeModel: string | null
+    models: LocalModelInfo[]
+    error?: string | null
   }
   anthropic: {
     configured: boolean
@@ -791,15 +1061,17 @@ export interface LlmStatusReport {
  */
 export async function getLlmStatus(): Promise<LlmStatusReport> {
   const localBase = getLocalBaseUrl()
-  const activeLocalModel = localBase ? await resolveLocalModel(localBase) : null
+  const localProbe = localBase ? await probeLocalModels(localBase) : null
 
   return {
     preference: (process.env.LLM_PROVIDER ?? 'auto').trim().toLowerCase(),
     order: resolveProviderOrder(),
     local: {
       configured: Boolean(localBase),
-      reachable: Boolean(activeLocalModel),
-      activeModel: activeLocalModel,
+      reachable: Boolean(localProbe?.reachable),
+      activeModel: localProbe?.activeModel ?? null,
+      models: localProbe?.models ?? [],
+      error: localProbe?.error ?? null,
     },
     anthropic: {
       configured: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),

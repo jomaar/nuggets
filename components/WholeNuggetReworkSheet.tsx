@@ -6,7 +6,7 @@ import { useModalDialog } from '@/components/useModalDialog'
 import ToggleSwitch from '@/components/ToggleSwitch'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
 import { AiUsageBadge } from '@/components/AiUsageToast'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import type { AiUsageSummary } from '@/lib/aiUsage'
 import { normalizeToHtml } from '@/lib/content'
 import {
@@ -128,6 +128,7 @@ export default function WholeNuggetReworkSheet({
           prompt: customPrompt,
           title: originalTitle,
           provider,
+          localModel: getSavedLocalModel() || undefined,
         }),
       })
 
@@ -240,6 +241,7 @@ export default function WholeNuggetReworkSheet({
           reviseContent: false,
           analyze: analyzeNow,
           provider,
+          localModel: getSavedLocalModel() || undefined,
         }),
       })
       const data = await res.json().catch(() => ({}))

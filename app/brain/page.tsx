@@ -9,7 +9,7 @@ import {
 import VoiceRecorderButton from '@/components/VoiceRecorderButton'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
 import { AiUsageBadge } from '@/components/AiUsageToast'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import type { AiUsageSummary } from '@/lib/aiUsage'
 import { commentMarkdownToHtml } from '@/lib/content'
 import type { BrainSource } from '@/lib/brainRag'
@@ -131,7 +131,12 @@ export default function BrainPage() {
       const res = await fetch('/api/brain/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q, history, provider }),
+        body: JSON.stringify({
+          question: q,
+          history,
+          provider,
+          localModel: getSavedLocalModel() || undefined,
+        }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {

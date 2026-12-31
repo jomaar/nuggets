@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isOwner } from '@/lib/auth'
 import { askBrain } from '@/lib/brainRag'
-import { parseProviderChoice, type LlmMessage } from '@/lib/llm'
+import { parseLocalModel, parseProviderChoice, type LlmMessage } from '@/lib/llm'
 
 const MAX_QUESTION_CHARS = 4_000
 
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  let body: { question?: unknown; history?: unknown; provider?: unknown }
+  let body: { question?: unknown; history?: unknown; provider?: unknown; localModel?: unknown }
   try {
     body = await req.json()
   } catch {
@@ -24,6 +24,7 @@ export async function POST(req: NextRequest) {
 
   const question = typeof body.question === 'string' ? body.question.trim().slice(0, MAX_QUESTION_CHARS) : ''
   const provider = parseProviderChoice(body.provider)
+  const localModel = parseLocalModel(body.localModel)
   if (!question) {
     return NextResponse.json({ error: 'Bitte eine Frage oder einen Gedanken eingeben.' }, { status: 400 })
   }
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest) {
     : []
 
   try {
-    const reply = await askBrain({ question, history, provider })
+    const reply = await askBrain({ question, history, provider, localModel })
     return NextResponse.json(reply)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Brain-Anfrage fehlgeschlagen.'

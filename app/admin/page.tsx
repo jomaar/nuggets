@@ -27,6 +27,38 @@ export default function AdminPage() {
   const [aiHealth, setAiHealth]             = useState<AiHealth | null>(null)
   const [checkingAi, setCheckingAi]         = useState(false)
   const [llmStatus, setLlmStatus]           = useState<LlmStatusReport | null>(null)
+  const [loadingLocalId, setLoadingLocalId] = useState<string | null>(null)
+  const [localLoadMsg, setLocalLoadMsg]     = useState<string | null>(null)
+
+  const loadModelOnMac = async (modelId: string) => {
+    if (loadingLocalId) return
+    setLoadingLocalId(modelId)
+    setLocalLoadMsg(null)
+    try {
+      const res = await fetch('/api/llm/local/load', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setLocalLoadMsg(data.error || `Laden fehlgeschlagen (HTTP ${res.status}).`)
+        return
+      }
+      setLocalLoadMsg(
+        data.alreadyLoaded
+          ? `${modelId} war bereits geladen.`
+          : typeof data.loadTimeSeconds === 'number'
+            ? `${modelId} in ${data.loadTimeSeconds.toFixed(1)} s auf dem Mac geladen.`
+            : `${modelId} auf dem Mac geladen.`,
+      )
+      await checkAiHealth()
+    } catch {
+      setLocalLoadMsg('Netzwerkfehler beim Laden des Modells.')
+    } finally {
+      setLoadingLocalId(null)
+    }
+  }
 
   const checkAiHealth = useCallback(async () => {
     setCheckingAi(true)
@@ -194,9 +226,9 @@ export default function AdminPage() {
                 LM Studio:{' '}
                 <strong style={{ color: llmStatus.local.reachable ? 'var(--accent)' : 'var(--muted)' }}>
                   {llmStatus.local.reachable
-                    ? `aktiv (${llmStatus.local.activeModel})`
+                    ? `aktiv (${llmStatus.local.activeModel || 'bereit'})`
                     : llmStatus.local.configured
-                      ? 'offline (Fallback aktiv)'
+                      ? llmStatus.local.error || 'offline (Fallback aktiv)'
                       : 'nicht konfiguriert'}
                 </strong>
               </span>
@@ -213,6 +245,55 @@ export default function AdminPage() {
                 </strong>
               </span>
             </div>
+            {llmStatus.local.reachable && llmStatus.local.models.length > 0 && (
+              <div className="mt-1 pt-2 flex flex-col gap-1.5" style={{ borderTop: '1px solid var(--border)' }}>
+                <span className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
+                  LM Studio Modelle auf dem Mac (über Tailscale)
+                </span>
+                <div className="flex flex-col gap-1">
+                  {llmStatus.local.models.map(m => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs"
+                      style={{ background: 'var(--bg)' }}
+                    >
+                      <span className="truncate" style={{ color: 'var(--ink)' }}>
+                        <span
+                          aria-hidden="true"
+                          className="inline-block rounded-full mr-1.5 align-middle"
+                          style={{
+                            width: '6px',
+                            height: '6px',
+                            background: m.state === 'loaded' ? 'var(--ul-green)' : 'var(--muted)',
+                          }}
+                        />
+                        {m.id}
+                      </span>
+                      {m.state === 'loaded' ? (
+                        <span className="text-[11px] flex-shrink-0" style={{ color: 'var(--accent)' }}>
+                          geladen
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={loadingLocalId !== null}
+                          onClick={() => void loadModelOnMac(m.id)}
+                          className="text-[11px] px-2 py-0.5 rounded-md flex-shrink-0 disabled:opacity-50"
+                          style={{ color: 'var(--accent)', border: '1px solid var(--accent)', background: 'var(--surface)' }}
+                        >
+                          {loadingLocalId === m.id ? 'Lädt…' : 'Laden'}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {localLoadMsg && (
+                  <p className="text-[11px]" style={{ color: 'var(--accent)' }}>
+                    {localLoadMsg}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         )}
 

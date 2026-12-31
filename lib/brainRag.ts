@@ -224,6 +224,7 @@ export async function askBrain(args: {
   question: string
   history?: LlmMessage[]
   provider?: LlmProviderChoice
+  localModel?: string
 }): Promise<BrainChatReply> {
   const { sources, contextBlock, semanticUsed } = await gatherBrainContext(args.question)
   const history = (args.history ?? []).slice(-10)
@@ -234,6 +235,7 @@ export async function askBrain(args: {
     maxTokens: 1800,
     temperature: 0.35,
     provider: args.provider,
+    localModel: args.localModel,
     geminiThinkingLevel: 'MEDIUM',
     operation: 'Frag dein Brain',
   })

@@ -6,7 +6,7 @@ import { Lightbulb, Sparkles } from 'lucide-react'
 import { useOwner } from '@/components/OwnerContext'
 import InsightCard from '@/components/InsightCard'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import { communityColor } from '@/lib/communityColor'
 
 interface Label {
@@ -123,7 +123,11 @@ export default function ConceptsPage() {
       const res = await fetch('/api/insights/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'theme', provider }),
+        body: JSON.stringify({
+          kind: 'theme',
+          provider,
+          localModel: getSavedLocalModel() || undefined,
+        }),
       })
       const data = await res.json()
       if (!res.ok) { setFeedError(data.error ?? 'KI-Anfrage fehlgeschlagen.'); return }

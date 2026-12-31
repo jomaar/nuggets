@@ -7,7 +7,7 @@ import { Waypoints, Lightbulb, Zap, HelpCircle, Link2, Layers } from 'lucide-rea
 import DomainIcon from '@/components/DomainIcon'
 import InsightCard from '@/components/InsightCard'
 import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
-import { recordAiUsage } from '@/lib/aiTelemetry'
+import { getSavedLocalModel, recordAiUsage } from '@/lib/aiTelemetry'
 import { useOwner } from '@/components/OwnerContext'
 
 interface Label {
@@ -107,7 +107,12 @@ export default function ConceptPage() {
       const res = await fetch('/api/insights/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, conceptId: id, provider }),
+        body: JSON.stringify({
+          kind,
+          conceptId: id,
+          provider,
+          localModel: getSavedLocalModel() || undefined,
+        }),
       })
       const data = await res.json()
       if (!res.ok) { setInsightError(data.error ?? 'KI-Anfrage fehlgeschlagen.'); return }
