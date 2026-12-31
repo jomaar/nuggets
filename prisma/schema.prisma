@@ -7,11 +7,13 @@ datasource db {
 }
 
 /**
- * Singleton row (id = "global") holding admin-editable additions to the AI system prompt.
+ * Singleton row (id = "global") holding admin-editable additions to the AI system prompt
+ * and the optional multi-dimensional canonical tag taxonomy.
  */
 model AppSettings {
   id                   String   @id @default("global")
   globalPromptAddition String?
+  tagTaxonomy          String? // JSON TagTaxonomy: { dimensions: [{ id, name, description, tags: string[] }], updatedAt? }
   updatedAt            DateTime @updatedAt
 
   @@map("app_settings")

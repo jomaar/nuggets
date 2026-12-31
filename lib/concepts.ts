@@ -7,6 +7,12 @@ import {
   type LlmProviderChoice,
 } from './llm'
 import { normalizeToHtml, htmlToPlain } from './content'
+import {
+  canonicalizeTags,
+  formatTaxonomyForPrompt,
+  hasActiveTaxonomy,
+  parseTagTaxonomy,
+} from './tagTaxonomy'
 
 const SYSTEM_PROMPT = `You are a knowledge graph assistant for a personal knowledge management app.
 The user writes notes in German, English, or sometimes includes Greek/Hebrew theological terms.
@@ -200,8 +206,13 @@ export async function extractAndLinkConcepts(
       domainId
         ? prisma.domain.findUnique({ where: { id: domainId }, select: { domainPrompt: true } })
         : Promise.resolve(null),
-      prisma.appSettings.findUnique({ where: { id: 'global' }, select: { globalPromptAddition: true } }),
+      prisma.appSettings.findUnique({
+        where: { id: 'global' },
+        select: { globalPromptAddition: true, tagTaxonomy: true },
+      }),
     ])
+
+    const taxonomy = parseTagTaxonomy(settings?.tagTaxonomy)
 
     const existingForPrompt: ExistingConceptsArg[] = existing.map(c => ({
       id: c.id,
@@ -220,6 +231,9 @@ export async function extractAndLinkConcepts(
 - Link at MOST ${maxTotal} concepts in total (existing + new combined).
 - At MOST ${maxNew} of them may be NEW concepts.
 - Fewer is better: pick only concepts central enough that a future, unrelated note could realistically link to the same node.`
+    if (hasActiveTaxonomy(taxonomy)) {
+      systemPrompt += `\n\n${formatTaxonomyForPrompt(taxonomy)}`
+    }
     if (settings?.globalPromptAddition) systemPrompt += `\n\n${settings.globalPromptAddition}`
     if (domain?.domainPrompt) systemPrompt += `\n\n${domain.domainPrompt}`
     if (reviseContent) systemPrompt += REVISION_PROMPT
@@ -365,9 +379,12 @@ export async function extractAndLinkConcepts(
       }
     }
 
+    const rawTags = Array.isArray(rawResult.tags)
+      ? rawResult.tags.filter((t): t is string => typeof t === 'string')
+      : []
     const result: ClauseResult = {
       title: typeof rawResult.title === 'string' ? rawResult.title : '',
-      tags: Array.isArray(rawResult.tags) ? rawResult.tags.filter((t): t is string => typeof t === 'string') : [],
+      tags: hasActiveTaxonomy(taxonomy) ? canonicalizeTags(rawTags, taxonomy, false) : rawTags,
       sourceUrl: typeof rawResult.sourceUrl === 'string' ? rawResult.sourceUrl : undefined,
       sourceLabel: typeof rawResult.sourceLabel === 'string' ? rawResult.sourceLabel : undefined,
       revisedContent: typeof rawResult.revisedContent === 'string' ? rawResult.revisedContent : undefined,

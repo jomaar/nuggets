@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { ChevronRight, Wrench, Sparkles } from 'lucide-react'
 import DomainIcon from '@/components/DomainIcon'
+import AdminTaxonomyPanel from '@/components/AdminTaxonomyPanel'
 import type { LlmStatusReport } from '@/lib/llm'
 
 interface DomainPrompt {
@@ -335,6 +336,9 @@ export default function AdminPage() {
             )}
           </div>
         )}
+
+        {/* Tag taxonomy proposal, editing & batch retagging */}
+        <AdminTaxonomyPanel />
 
         {/* KI-Prompts section */}
         <div className="pt-2" style={{ borderTop: '1px solid var(--border)' }}>

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { normalizeToHtml, htmlToMarkdown, htmlToPlain, fallbackTitle } from '@/lib/content'
 import { cleanElbHtml, shouldCleanElbBible } from '@/lib/elberfelder'
 import { parseMarkdownFrontmatter, sanitizeDossierMeta } from '@/lib/dossierMeta'
+import { parseNuggetTags } from '@/lib/tagTaxonomy'
 import { extractAndLinkConcepts } from '@/lib/concepts'
 import { parseLocalModel, parseProviderChoice } from '@/lib/aiUsage'
 import { reindexNugget } from '@/lib/knowledgeUnits'
@@ -33,6 +34,10 @@ export async function GET(req: NextRequest) {
     select: {
       id:          true,
       title:       true,
+      tags:        true,
+      dossierMeta: true,
+      createdAt:   true,
+      updatedAt:   true,
       contentHtml: true, // server-only: used to derive the fallback title, stripped before the response
       markScheme:  true, // small JSON string; feeds the Etappe-3 "Schema übernehmen von …" picker
       domain:      { select: { id: true, name: true, slug: true, icon: true, color: true } },
@@ -46,10 +51,12 @@ export async function GET(req: NextRequest) {
   // `isBible` is derived here for the same reason: Bible imports are recognised
   // only by their <sup data-verse> markers (no DB flag), and the client must not
   // need the HTML to tell. It powers the "Bibel" filter chip in app/all.
-  const rows = nuggets.map(({ contentHtml, title, ...rest }) => ({
+  const rows = nuggets.map(({ contentHtml, title, tags, dossierMeta, ...rest }) => ({
     ...rest,
     title: title || fallbackTitle(contentHtml),
+    tags: parseNuggetTags(tags),
     isBible: contentHtml.includes('data-verse='),
+    isDossier: Boolean(dossierMeta && dossierMeta.trim()),
   }))
 
   return NextResponse.json(rows)
