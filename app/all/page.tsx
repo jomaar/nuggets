@@ -168,7 +168,7 @@ export default function AllPage() {
               style={{ color: 'var(--muted)', border: '1px solid var(--border)', background: 'var(--surface)' }}
             >
               <Settings size={13} strokeWidth={1.75} />
-              <span>Prompts</span>
+              <span>Admin</span>
             </a>
           )}
         </div>

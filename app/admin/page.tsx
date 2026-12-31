@@ -157,11 +157,10 @@ export default function AdminPage() {
     <>
       <header className="pt-3 pb-6">
         <h1 className="text-3xl">
-          KI-Prompts
+          Admin
         </h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          Diese Texte werden an den fest im Code definierten Kern-Prompt angehängt —
-          der strukturelle Vertrag mit der Konzept-Extraktion bleibt dabei unangetastet.
+          Werkzeuge, KI-Backends (LM Studio, Claude, Gemini Neon) und Prompt-Zusätze verwalten.
         </p>
       </header>
 
@@ -336,6 +335,17 @@ export default function AdminPage() {
             )}
           </div>
         )}
+
+        {/* KI-Prompts section */}
+        <div className="pt-2" style={{ borderTop: '1px solid var(--border)' }}>
+          <h2 className="text-lg font-medium" style={{ color: 'var(--ink)' }}>
+            KI-Prompts
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+            Diese Texte werden an den fest im Code definierten Kern-Prompt angehängt —
+            der strukturelle Vertrag mit der Konzept-Extraktion bleibt dabei unangetastet.
+          </p>
+        </div>
 
         {/* Global addition */}
         <div>
