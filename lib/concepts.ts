@@ -8,6 +8,13 @@ import {
 } from './llm'
 import { normalizeToHtml, htmlToPlain } from './content'
 import {
+  findExactConceptMatch,
+  formatConceptsCompact,
+  prepareNoteTextForExtraction,
+  selectCandidateConcepts,
+  type ConceptCandidateInput,
+} from './conceptRag'
+import {
   canonicalizeTags,
   formatTaxonomyForPrompt,
   hasActiveTaxonomy,
@@ -82,12 +89,6 @@ interface ExtractionOptions {
   provider?: LlmProviderChoice
   /** Optional explicit LM Studio model ID on the Mac (auto-loaded over Tailscale if needed). */
   localModel?: string
-}
-
-interface ExistingConceptsArg {
-  id: string
-  description: string
-  labels: { language: string; term: string }[]
 }
 
 interface ClauseResult {
@@ -200,7 +201,10 @@ export async function extractAndLinkConcepts(
     // domainId is still used below to select the note's domain-specific prompt.
     const [existing, domain, settings] = await Promise.all([
       prisma.concept.findMany({
-        include: { labels: { select: { language: true, term: true } } },
+        include: {
+          labels: { select: { language: true, term: true } },
+          _count: { select: { nuggets: true } },
+        },
         orderBy: { createdAt: 'asc' },
       }),
       domainId
@@ -214,15 +218,31 @@ export async function extractAndLinkConcepts(
 
     const taxonomy = parseTagTaxonomy(settings?.tagTaxonomy)
 
-    const existingForPrompt: ExistingConceptsArg[] = existing.map(c => ({
+    const allConceptInputs: ConceptCandidateInput[] = existing.map(c => ({
       id: c.id,
       description: c.description,
       labels: c.labels,
+      degree: c._count.nuggets,
     }))
 
-    const userMessage = existing.length > 0
-      ? `Existing concepts in the knowledge graph:\n${JSON.stringify(existingForPrompt, null, 2)}\n\nNew note to analyze:\n"${text}"`
-      : `No existing concepts yet.\n\nNew note to analyze:\n"${text}"`
+    // Hybrid RAG pre-selection (lexical + local e5 embeddings + hub prior):
+    // keeps prompts compact (~1.2K tokens instead of 30K+ pretty-printed JSON)
+    // so local Gemma 4 26B/31B runs reliably and cloud costs drop sharply.
+    const { candidates, totalConcepts, semanticUsed } = await selectCandidateConcepts(
+      text,
+      allConceptInputs,
+    )
+
+    const noteForPrompt = prepareNoteTextForExtraction(text, Boolean(reviseContent))
+
+    const candidateHeader =
+      totalConcepts > candidates.length
+        ? `Relevant existing concepts in the knowledge graph (${candidates.length} pre-selected from ${totalConcepts} total — use the exact ID inside [brackets]):`
+        : `Existing concepts in the knowledge graph (${candidates.length} total — use the exact ID inside [brackets]):`
+
+    const userMessage = candidates.length > 0
+      ? `${candidateHeader}\n${formatConceptsCompact(candidates)}\n\nNew note to analyze:\n"${noteForPrompt}"`
+      : `No existing concepts yet.\n\nNew note to analyze:\n"${noteForPrompt}"`
 
     // Concrete per-note budget numbers beat an abstract "be sparing" rule.
     const { maxTotal, maxNew } = conceptBudget(text)
@@ -324,6 +344,7 @@ export async function extractAndLinkConcepts(
       provider,
       localModel,
       anthropicModel: CLAUDE_MODEL,
+      ...(provider === 'local' ? { timeoutMs: 120_000 } : {}),
       operation: reviseContent ? 'Analyse & Überarbeitung' : 'Konzept-Analyse',
     })
 
@@ -446,6 +467,7 @@ export async function extractAndLinkConcepts(
     )
 
     // Link existing concepts
+    const linkedIds = new Set<string>()
     for (const { id, relevance, note } of existingToLink) {
       if (!existing.find(c => c.id === id)) continue
       if (manualConceptIds.has(id)) continue
@@ -454,10 +476,28 @@ export async function extractAndLinkConcepts(
         update: { relevance, note: note ?? null },
         create: { nuggetId, conceptId: id, relevance, note: note ?? null },
       })
+      linkedIds.add(id)
     }
 
-    // Create new concepts and link them
+    // Create new concepts and link them — deduplicating against the FULL
+    // concept table first so a concept outside the RAG pre-selection slice is
+    // reused instead of minted as a duplicate.
+    let dedupedCount = 0
     for (const nc of newToCreate) {
+      const exactMatch = findExactConceptMatch(nc.labels, allConceptInputs)
+      if (exactMatch) {
+        dedupedCount++
+        if (!manualConceptIds.has(exactMatch.id) && !linkedIds.has(exactMatch.id)) {
+          await prisma.nuggetConcept.upsert({
+            where: { nuggetId_conceptId: { nuggetId, conceptId: exactMatch.id } },
+            update: { relevance: nc.relevance, note: nc.note ?? null },
+            create: { nuggetId, conceptId: exactMatch.id, relevance: nc.relevance, note: nc.note ?? null },
+          })
+          linkedIds.add(exactMatch.id)
+        }
+        continue
+      }
+
       const concept = await prisma.concept.create({
         data: {
           description: nc.description,
@@ -469,11 +509,12 @@ export async function extractAndLinkConcepts(
       await prisma.nuggetConcept.create({
         data: { nuggetId, conceptId: concept.id, relevance: nc.relevance, note: nc.note ?? null },
       })
+      linkedIds.add(concept.id)
     }
 
     await prisma.nugget.update({ where: { id: nuggetId }, data: { analyzedAt: new Date() } })
 
-    console.log(`[concepts] nugget ${nuggetId} (${llmRes.providerLabel}/${llmRes.model}): title="${result.title}", tags=${JSON.stringify(result.tags)}, ${existingToLink.length}/${result.existingConcepts?.length ?? 0} matched, ${newToCreate.length}/${result.newConcepts?.length ?? 0} new (budget ${maxTotal} total / ${maxNew} new)`)
+    console.log(`[concepts] nugget ${nuggetId} (${llmRes.providerLabel}/${llmRes.model}): RAG ${candidates.length}/${totalConcepts} (semantic=${semanticUsed}), title="${result.title}", tags=${JSON.stringify(result.tags)}, ${existingToLink.length} matched, ${newToCreate.length - dedupedCount} new (${dedupedCount} deduped)`)
     return {
       ok: true,
       aiUsage: llmRes.aiUsage,

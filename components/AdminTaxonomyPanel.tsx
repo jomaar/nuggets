@@ -66,10 +66,14 @@ export default function AdminTaxonomyPanel() {
   const [loading, setLoading] = useState(true)
   const [dirty, setDirty] = useState(false)
 
-  // Step 1: Propose taxonomy
+  // Step 1: Propose taxonomy (Map-Reduce)
   const [guidance, setGuidance] = useState('')
   const [proposing, setProposing] = useState(false)
-  const [proposeMsg, setProposeMsg] = useState<string | null>(null)
+  const [proposeProgress, setProposeProgress] = useState<{
+    step: number
+    totalSteps: number
+    message: string
+  } | null>(null)
   const [proposeError, setProposeError] = useState<string | null>(null)
   const [rationale, setRationale] = useState<string | null>(null)
   const [lastUsage, setLastUsage] = useState<AiUsageSummary | null>(null)
@@ -224,7 +228,7 @@ export default function AdminTaxonomyPanel() {
     if (proposing || retagging) return
     setProposing(true)
     setProposeError(null)
-    setProposeMsg('Starte Bestandsanalyse…')
+    setProposeProgress({ step: 0, totalSteps: 1, message: 'Starte Map-Reduce-Analyse…' })
     setRationale(null)
     setSavedTaxMsg(null)
 
@@ -269,7 +273,11 @@ export default function AdminTaxonomyPanel() {
           const evt = parseSseFrame(frame)
           if (!evt) continue
           if (evt.type === 'progress' && typeof evt.message === 'string') {
-            setProposeMsg(evt.message)
+            setProposeProgress({
+              step: typeof evt.step === 'number' ? evt.step : 0,
+              totalSteps: typeof evt.totalSteps === 'number' ? evt.totalSteps : 1,
+              message: evt.message,
+            })
           } else if (evt.type === 'error' && typeof evt.error === 'string') {
             setProposeError(evt.error)
           } else if (evt.type === 'result' && evt.taxonomy) {
@@ -279,10 +287,10 @@ export default function AdminTaxonomyPanel() {
               setRationale(evt.rationale)
             }
             if (evt.aiUsage) {
-              const recorded = recordAiUsage(evt.aiUsage, 'Tag-Taxonomie vorschlagen')
+              const recorded = recordAiUsage(evt.aiUsage, 'Tag-Taxonomie (Map-Reduce)')
               if (recorded) setLastUsage(recorded)
             }
-            setProposeMsg(null)
+            setProposeProgress(null)
           }
         }
       }
@@ -293,7 +301,7 @@ export default function AdminTaxonomyPanel() {
     } finally {
       abortRef.current = null
       setProposing(false)
-      setProposeMsg(null)
+      setProposeProgress(null)
     }
   }
 
@@ -580,11 +588,32 @@ export default function AdminTaxonomyPanel() {
           )}
         </div>
 
-        {proposeMsg && (
-          <p className="text-xs flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
-            <Loader2 size={12} className="animate-spin" />
-            <span>{proposeMsg}</span>
-          </p>
+        {proposeProgress && (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--accent)' }}>
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Loader2 size={12} className="animate-spin flex-shrink-0" />
+                <span className="truncate">{proposeProgress.message}</span>
+              </span>
+              {proposeProgress.totalSteps > 1 && (
+                <span className="tabular-nums flex-shrink-0">
+                  {Math.min(100, Math.round((proposeProgress.step / proposeProgress.totalSteps) * 100))}%
+                </span>
+              )}
+            </div>
+            <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg)' }}>
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  background: 'var(--accent)',
+                  width:
+                    proposeProgress.totalSteps > 0 && proposeProgress.step > 0
+                      ? `${Math.min(100, Math.round((proposeProgress.step / proposeProgress.totalSteps) * 100))}%`
+                      : '8%',
+                }}
+              />
+            </div>
+          </div>
         )}
         {proposeError && (
           <p className="text-xs" style={{ color: 'var(--act-delete)' }}>

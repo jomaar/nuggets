@@ -19,6 +19,7 @@ import {
   Sparkles,
   SlidersHorizontal,
   ArrowUpDown,
+  ChevronDown,
   X,
   FileText,
 } from 'lucide-react'
@@ -70,6 +71,7 @@ export default function AllPage() {
   const [activeDomain, setActiveDomain] = useState<string>('')
   const [kindFilter, setKindFilter]     = useState<KindFilter>('all')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
+  const [openDimId, setOpenDimId]       = useState<string | null>(null)
   const [sortMode, setSortMode]         = useState<SortMode>('newest')
   const [loading, setLoading]           = useState(true)
   const { isOwner, setIsOwner }         = useOwner()
@@ -481,72 +483,98 @@ export default function AllPage() {
           }}
         />
 
-        {/* Dimensional Tag Filters — native <details> disclosure keeps /all calm
-            until the user opens the facets (content-first noise reduction). */}
+        {/* 3-Dimension Filter Bar — one compact toggle pill per dimension
+            (e.g. Art des Textes · Schriftbereich · Thema); tapping opens only
+            that dimension's tag chips right underneath so iPhone stays uncluttered. */}
         {filterGroups.length > 0 && (
-          <details className="mt-2.5 rounded-xl px-3 py-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-            <summary
-              className="flex items-center justify-between gap-2 cursor-pointer select-none text-xs list-none"
-              style={{ color: selectedTags.length > 0 ? 'var(--accent)' : 'var(--muted)' }}
-            >
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                <SlidersHorizontal size={13} strokeWidth={1.75} />
-                <span>
-                  {taxonomyActive
-                    ? `Filter: ${taxonomy.dimensions.filter(d => d.tags.length > 0).map(d => d.name).join(' · ')}`
-                    : 'Nach Tags filtern'}
-                </span>
-              </span>
-              {selectedTags.length > 0 && (
-                <span
-                  className="text-[11px] px-2 py-0.5 rounded-full font-medium tabular-nums"
-                  style={{ background: 'var(--accent-tint)', color: 'var(--accent)' }}
-                >
-                  {selectedTags.length} aktiv
-                </span>
-              )}
-            </summary>
-
-            <div className="flex flex-col gap-3 pt-3 mt-2" style={{ borderTop: '1px solid var(--border)' }}>
-              {filterGroups.map(group => (
-                <div key={group.id} className="flex flex-col gap-1.5">
-                  <span
-                    className="text-[11px] font-medium tracking-wider uppercase"
-                    style={{ color: 'var(--muted)' }}
+          <div className="mt-2.5 flex flex-col gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5" style={{ scrollbarWidth: 'none' }}>
+              <SlidersHorizontal
+                size={13}
+                strokeWidth={1.75}
+                className="flex-shrink-0 mr-0.5"
+                style={{ color: selectedTags.length > 0 ? 'var(--accent)' : 'var(--muted)' }}
+                aria-hidden="true"
+              />
+              {filterGroups.map(group => {
+                const isOpen = openDimId === group.id
+                const activeInGroup = group.items.filter(item =>
+                  selectedTags.some(t => t.toLowerCase() === item.tag.toLowerCase()),
+                ).length
+                const highlighted = isOpen || activeInGroup > 0
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenDimId(prev => (prev === group.id ? null : group.id))}
+                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full whitespace-nowrap transition-all flex-shrink-0"
+                    style={{
+                      background: activeInGroup > 0 ? 'var(--accent-tint)' : 'var(--surface)',
+                      color: highlighted ? 'var(--accent)' : 'var(--muted)',
+                      border: `1px solid ${highlighted ? 'var(--accent)' : 'var(--border)'}`,
+                      fontWeight: activeInGroup > 0 ? 600 : 500,
+                    }}
                   >
-                    {group.name}
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {group.items.map(({ tag, count }) => {
-                      const active = selectedTags.some(t => t.toLowerCase() === tag.toLowerCase())
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() => toggleTag(tag)}
-                          aria-pressed={active}
-                          className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full transition-all"
-                          style={{
-                            background: active ? 'var(--accent)' : 'var(--bg)',
-                            color:      active ? 'white'         : 'var(--ink)',
-                            border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
-                          }}
-                        >
-                          <span>{tag}</span>
-                          <span
-                            className="text-[10px] tabular-nums"
-                            style={{ opacity: active ? 0.85 : 0.6 }}
-                          >
-                            {count}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              ))}
+                    <span>{group.name}</span>
+                    {activeInGroup > 0 && (
+                      <span
+                        className="text-[10px] px-1.5 py-0.2 rounded-full tabular-nums"
+                        style={{ background: 'var(--accent)', color: 'white' }}
+                      >
+                        {activeInGroup}
+                      </span>
+                    )}
+                    <ChevronDown
+                      size={12}
+                      strokeWidth={2}
+                      style={{
+                        transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                        transition: 'transform 150ms ease',
+                      }}
+                    />
+                  </button>
+                )
+              })}
             </div>
-          </details>
+
+            {openDimId && (() => {
+              const activeGroup = filterGroups.find(g => g.id === openDimId)
+              if (!activeGroup) return null
+              return (
+                <div
+                  className="p-3 rounded-xl flex flex-wrap gap-1.5"
+                  style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                >
+                  {activeGroup.items.map(({ tag, count }) => {
+                    const active = selectedTags.some(t => t.toLowerCase() === tag.toLowerCase())
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => toggleTag(tag)}
+                        aria-pressed={active}
+                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full transition-all"
+                        style={{
+                          background: active ? 'var(--accent)' : 'var(--bg)',
+                          color:      active ? 'white'         : 'var(--ink)',
+                          border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                        }}
+                      >
+                        <span>{tag}</span>
+                        <span
+                          className="text-[10px] tabular-nums"
+                          style={{ opacity: active ? 0.85 : 0.6 }}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })()}
+          </div>
         )}
 
         {/* Active filter chips & live result count */}
