@@ -33,6 +33,8 @@ export interface LlmChatRequest {
   temperature?: number
   /** Optional per-call timeout override (ms) for slower local batch jobs (e.g. Fäden-Weber). */
   timeoutMs?: number
+  /** Optional Anthropic model override (defaults to `CLAUDE_STUDY_MODEL` when `LLM_ANTHROPIC_MODEL` is unset). */
+  anthropicModel?: string
   /** Optional reasoning effort for local LM Studio reasoning models (e.g. qwen3.8-27b). */
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
 }
@@ -181,7 +183,7 @@ async function callAnthropic(req: LlmChatRequest): Promise<LlmChatResponse> {
   if (!process.env.ANTHROPIC_API_KEY) {
     throw new Error('Anthropic API-Key nicht konfiguriert.')
   }
-  const model = process.env.LLM_ANTHROPIC_MODEL?.trim() || CLAUDE_STUDY_MODEL
+  const model = process.env.LLM_ANTHROPIC_MODEL?.trim() || req.anthropicModel || CLAUDE_STUDY_MODEL
   try {
     // Deliberately omit `temperature`: Claude 5.x models reject `temperature`
     // with HTTP 400 ("`temperature` is deprecated for this model."), matching
@@ -221,7 +223,7 @@ async function callGemini(req: LlmChatRequest): Promise<LlmChatResponse> {
   const model = process.env.LLM_GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), req.timeoutMs ?? GEMINI_TIMEOUT_MS)
 
   try {
     const res = await fetch(url, {

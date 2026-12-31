@@ -1,11 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isOwner } from '@/lib/auth'
+import { CLAUDE_MODEL } from '@/lib/anthropic'
 import { htmlToMarkdown } from '@/lib/content'
 import { generateLlmReply } from '@/lib/llm'
 import { buildDocumentReworkInstruction } from '@/lib/documentRework'
 
+export const dynamic = 'force-dynamic'
+export const maxDuration = 180
+
 const MAX_SOURCE_CHARS = 80_000
 const MAX_CUSTOM_PROMPT_CHARS = 2_000
+/** Keepalive interval so nginx's default 60 s proxy_read_timeout never fires during long rewrites. */
+const KEEPALIVE_INTERVAL_MS = 5_000
+/** Allow longer local/Gemini generation now that SSE keepalives prevent nginx 504s. */
+const REWORK_TIMEOUT_MS = 90_000
 
 const SYSTEM_PROMPT = `Du bist ein präziser, texttreuer Redakteur für persönliche Wissens-Nuggets (häufig Theologie, Exegese, Fachnotizen und Studien-Dossiers).
 
@@ -89,29 +97,90 @@ export async function POST(req: NextRequest) {
     .filter((part): part is string => part !== null)
     .join('\n')
 
-  try {
-    const reply = await generateLlmReply({
-      system: SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: userMessage }],
-      maxTokens: 8192,
-      temperature: 0.3,
-    })
+  // Stream SSE with immediate start byte + periodic keepalive comments so
+  // nginx's default 60 s proxy_read_timeout never aborts long whole-document
+  // rewrites with HTTP 504. Uses CLAUDE_MODEL (Sonnet) instead of Opus for
+  // faster, lower-cost document editing when Anthropic handles the request.
+  const encoder = new TextEncoder()
+  let closed = false
+  let keepalive: ReturnType<typeof setInterval> | null = null
 
-    const markdown = unwrapOuterMarkdownFence(reply.text)
-    if (!markdown) {
-      return NextResponse.json({ error: 'KI lieferte ein leeres Ergebnis.' }, { status: 502 })
+  const cleanup = () => {
+    closed = true
+    if (keepalive) {
+      clearInterval(keepalive)
+      keepalive = null
     }
-
-    return NextResponse.json({
-      markdown,
-      provider: reply.provider,
-      providerLabel: reply.providerLabel,
-      model: reply.model,
-      sourceChars: sourceMarkdown.length,
-      resultChars: markdown.length,
-    })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'KI-Überarbeitung fehlgeschlagen.'
-    return NextResponse.json({ error: message }, { status: 502 })
   }
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (chunk: string) => {
+        if (closed) return
+        try {
+          controller.enqueue(encoder.encode(chunk))
+        } catch {
+          cleanup()
+        }
+      }
+
+      // Flush headers + first byte immediately so nginx starts streaming right away.
+      send(': started\n\n')
+      keepalive = setInterval(() => send(': ping\n\n'), KEEPALIVE_INTERVAL_MS)
+
+      try {
+        const reply = await generateLlmReply({
+          system: SYSTEM_PROMPT,
+          messages: [{ role: 'user', content: userMessage }],
+          maxTokens: 8192,
+          temperature: 0.3,
+          anthropicModel: CLAUDE_MODEL,
+          timeoutMs: REWORK_TIMEOUT_MS,
+        })
+
+        const markdown = unwrapOuterMarkdownFence(reply.text)
+        if (!markdown) {
+          send(`data: ${JSON.stringify({ ok: false, error: 'KI lieferte ein leeres Ergebnis.' })}\n\n`)
+        } else {
+          send(
+            `data: ${JSON.stringify({
+              ok: true,
+              markdown,
+              provider: reply.provider,
+              providerLabel: reply.providerLabel,
+              model: reply.model,
+              sourceChars: sourceMarkdown.length,
+              resultChars: markdown.length,
+            })}\n\n`,
+          )
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'KI-Überarbeitung fehlgeschlagen.'
+        send(`data: ${JSON.stringify({ ok: false, error: message })}\n\n`)
+      } finally {
+        const wasClosed = closed
+        cleanup()
+        if (!wasClosed) {
+          try {
+            controller.close()
+          } catch {
+            /* stream already closed */
+          }
+        }
+      }
+    },
+    cancel() {
+      cleanup()
+    },
+  })
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  })
 }

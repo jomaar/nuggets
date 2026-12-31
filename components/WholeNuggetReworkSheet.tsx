@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Eye, FileText, Sparkles, X } from 'lucide-react'
 import { useModalDialog } from '@/components/useModalDialog'
 import ToggleSwitch from '@/components/ToggleSwitch'
@@ -63,6 +63,7 @@ export default function WholeNuggetReworkSheet({
   const [selectedActions, setSelectedActions] = useState<DocumentReworkActionId[]>([])
   const [customPrompt, setCustomPrompt] = useState('')
   const [loading, setLoading] = useState(false)
+  const [elapsedSec, setElapsedSec] = useState(0)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ReworkResult | null>(null)
@@ -97,9 +98,19 @@ export default function WholeNuggetReworkSheet({
     })
   }
 
+  useEffect(() => {
+    if (!loading) return
+    const started = Date.now()
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [loading])
+
   const runRework = async () => {
     if (loading || creating) return
     setLoading(true)
+    setElapsedSec(0)
     setError(null)
     try {
       const res = await fetch('/api/rework/document', {
@@ -112,13 +123,78 @@ export default function WholeNuggetReworkSheet({
           title: originalTitle,
         }),
       })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || `KI-Überarbeitung fehlgeschlagen (HTTP ${res.status}).`)
+
+      let payload: Record<string, unknown> | null = null
+      const contentType = res.headers.get('content-type') ?? ''
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}))
+        throw new Error(
+          (typeof errBody?.error === 'string' && errBody.error) ||
+            `KI-Überarbeitung fehlgeschlagen (HTTP ${res.status}).`,
+        )
+      }
+
+      if (contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        const parseFrame = (frame: string): Record<string, unknown> | null => {
+          let parsed: Record<string, unknown> | null = null
+          for (const line of frame.split(/\r?\n/)) {
+            if (!line.startsWith('data:')) continue
+            const raw = line.slice(5).trim()
+            if (!raw) continue
+            try {
+              parsed = JSON.parse(raw) as Record<string, unknown>
+            } catch {
+              /* ignore malformed event */
+            }
+          }
+          return parsed
+        }
+
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const parts = buffer.split(/\r?\n\r?\n/)
+          buffer = parts.pop() ?? ''
+          for (const part of parts) {
+            const event = parseFrame(part)
+            if (event) payload = event
+          }
+        }
+        buffer += decoder.decode()
+        if (buffer.trim()) {
+          const event = parseFrame(buffer)
+          if (event) payload = event
+        }
+
+        if (!payload) {
+          throw new Error('Verbindung während der KI-Überarbeitung unterbrochen — bitte erneut versuchen.')
+        }
+        if (payload.ok === false) {
+          throw new Error(
+            typeof payload.error === 'string' && payload.error
+              ? payload.error
+              : 'KI-Überarbeitung fehlgeschlagen.',
+          )
+        }
+      } else {
+        payload = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      }
+
+      const data = payload as Record<string, unknown>
+      if (typeof data.markdown !== 'string' || !data.markdown.trim()) {
+        throw new Error('KI lieferte ein leeres Ergebnis.')
+      }
 
       const next: ReworkResult = {
-        markdown: data.markdown as string,
-        providerLabel: (data.providerLabel as string) || 'KI',
-        model: (data.model as string) || '',
+        markdown: data.markdown,
+        providerLabel: (typeof data.providerLabel === 'string' && data.providerLabel) || 'KI',
+        model: typeof data.model === 'string' ? data.model : '',
         sourceChars: Number(data.sourceChars) || 0,
         resultChars: Number(data.resultChars) || 0,
       }
@@ -130,6 +206,7 @@ export default function WholeNuggetReworkSheet({
       setError(e instanceof Error ? e.message : 'KI-Überarbeitung fehlgeschlagen.')
     } finally {
       setLoading(false)
+      setElapsedSec(0)
     }
   }
 
@@ -458,7 +535,11 @@ export default function WholeNuggetReworkSheet({
                 style={{ background: 'var(--accent)', color: 'white' }}
               >
                 <Sparkles size={13} />
-                {loading ? 'KI überarbeitet…' : 'Überarbeiten'}
+                {loading
+                  ? elapsedSec > 0
+                    ? `KI überarbeitet… (${elapsedSec} s)`
+                    : 'KI überarbeitet…'
+                  : 'Überarbeiten'}
               </button>
             </>
           ) : (
