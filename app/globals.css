@@ -205,16 +205,18 @@
 
 /* iOS Safari zoom-out guard: any element wider than the viewport widens the
    layout viewport, so mobile Safari shrinks the whole page to fit (buttons/text
-   look cut off). Clip horizontal overflow at the root and forbid the page from
-   exceeding the visible width. Long content is broken below (.nugget-content).
-   IMPORTANT: use `overflow-x: clip`, NOT `hidden`. On iOS WebKit `overflow-x:
-   hidden` turns the root into a scroll container (overflow-y computes to auto),
-   which breaks `position: sticky` (the single-view action bar with the bookmark
-   button scrolled away) and detaches window scrolling (scroll save/restore read
-   0). `clip` clips the same way but creates no scroll container. */
-html, body {
-  overflow-x: clip;
-  max-width: 100%;
+   look cut off). Clip horizontal overflow on `.app-content-shell` (the inner
+   wrapper around page content in app/layout.tsx) rather than on `html, body`:
+   1. Use `overflow-x: clip`, NOT `hidden` — on iOS WebKit `overflow-x: hidden`
+      creates a scroll container, breaking `position: sticky` and `window.scrollY`.
+   2. Keep `overflow-x: clip` OFF `html, body` — on iOS Safari / Standalone PWA,
+      root-level `overflow-x: clip` causes WebKit to detach `position: fixed;
+      bottom: 0` elements (BottomNav, KnowledgeCompass) so they scroll upward
+      with the page. Moving it to `.app-content-shell` keeps `html, body` clean
+      for fixed elements while still clipping wide page content without breaking
+      `position: sticky`. */
+html {
+  background: var(--bg);
 }
 
 body {
@@ -225,7 +227,13 @@ body {
   font-size: var(--text-base);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  min-height: 100dvh;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.app-content-shell {
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 h1, h2, h3, .serif {

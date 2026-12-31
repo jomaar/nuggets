@@ -30,12 +30,12 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind v4 · Prisma 7 + S
 3. **Reading themes (`Weiß` / `Sepia` / `Dunkel`):**
    - Use CSS variables in `app/globals.css` (no hardcoded hex colors in components).
    - Every new color variable MUST define values for all 3 themes inside `@media screen` so print/PDF stays on the light palette.
-   - Root `html, body` must keep `overflow-x: clip` (not `hidden`). Do not re-add `viewport.themeColor` (`readingThemeBootScript` owns it).
+   - Horizontal overflow clipping (`overflow-x: clip`, never `hidden`) lives on `.app-content-shell` in `app/layout.tsx` rather than `html, body` (keeps `position: fixed` bottom bars pinned on iOS WebKit while preserving `position: sticky` and `window.scrollY`). Do not re-add `viewport.themeColor` (`readingThemeBootScript` owns it).
 4. **Language convention:** Code, identifiers, and code comments in **English**; all UI copy and user-facing error messages in **German**.
 5. **Behind nginx:** Never rely on `req.nextUrl.origin` or `x-forwarded-proto` for self-redirects — use `siteOrigin(req)` (`lib/googleDrive.ts`). Remember nginx defaults (`client_max_body_size` 1 MB, `proxy_read_timeout` 60 s) when adding upload or slow LLM routes.
 6. **LLM & Anthropic rules (`lib/llm.ts`, `lib/anthropic.ts`):**
    - 3-tier Anthropic models: `CLAUDE_MODEL` (`claude-sonnet-5-6`), `CLAUDE_STUDY_MODEL` (`claude-opus-5-6`), `CLAUDE_FAST_MODEL` (`claude-haiku-5-5`).
-   - **Never pass `temperature` to Claude 5.x models** (returns HTTP 400).
+   - **Never pass `temperature` or forced `tool_choice` (`type: 'tool'` / `'any'`) to Claude 5.x models** (both return HTTP 400). Use native `output_config: { format: { type: 'json_schema', schema } }` (with `additionalProperties: false` on every object) and `parseStructuredOutput()` from `lib/anthropic.ts`.
    - Local LM Studio (`LLM_PROVIDER=auto` → local → anthropic → gemini): never auto-swap large models on 36 GB RAM; default `reasoning_effort` to `'none'` with 55 s interactive failover so reasoning models don't cause nginx 504s.
    - `/api/llm/status` must never expose API keys, tokens, or private Tailscale/LAN hostnames.
 
