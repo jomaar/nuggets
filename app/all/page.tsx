@@ -93,80 +93,84 @@ export default function AllPage() {
   return (
     <>
       <header className="pt-3 pb-4">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h1 className="text-3xl">
+        {/* Row 1: Title + Auth button (always visible on narrow portrait phones) */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-3xl leading-tight">
               Alle Nuggets
             </h1>
             {isOwner && stats && (
-              <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+              <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--muted)' }}>
                 {stats.totalNuggets} Nuggets · {((stats.inputTokens + stats.outputTokens) / 1000).toFixed(1)}K Tokens · ~${stats.costUsd.toFixed(3)}
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          {isOwner ? (
             <button
-              type="button"
-              onClick={() => openQuickSearch(search)}
-              aria-label="Hybride Schnellsuche öffnen (Cmd+K)"
-              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg whitespace-nowrap"
-              style={{ color: 'var(--accent)', border: '1px solid var(--border)', background: 'var(--surface)' }}
+              onClick={async () => {
+                await fetch('/api/auth/logout', { method: 'POST' })
+                setIsOwner(false)
+                setStats(null)
+              }}
+              className="text-xs px-3 py-1.5 rounded-lg whitespace-nowrap flex-shrink-0"
+              style={{ color: 'var(--muted)', border: '1px solid var(--border)', background: 'var(--surface)' }}
             >
-              <Search size={13} strokeWidth={1.75} />
-              <span className="hidden sm:inline">⌘K</span>
+              Abmelden
             </button>
-            {isOwner && (
-              <Link
-                href="/brain"
-                className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg whitespace-nowrap"
-                style={{ color: 'var(--accent)', border: '1px solid var(--border)', background: 'var(--accent-tint)' }}
-              >
-                <Sparkles size={13} strokeWidth={1.75} />
-                <span className="hidden sm:inline">Brain</span>
-              </Link>
-            )}
-            {/* Cross-nugget marks overview — public (marks are readable content
-                like the rest), reflects the currently active domain filter. */}
-            <Link
-              href={activeDomain ? `/denkspuren?domain=${activeDomain}` : '/denkspuren'}
-              className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-lg whitespace-nowrap"
-              style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
+          ) : (
+            <a
+              href="/login"
+              className="text-xs px-3 py-1.5 rounded-lg whitespace-nowrap flex-shrink-0"
+              style={{ color: 'var(--muted)', border: '1px solid var(--border)', background: 'var(--surface)' }}
             >
-              <Footprints size={13} strokeWidth={1.75} />
-              Denkspuren
+              Anmelden
+            </a>
+          )}
+        </div>
+
+        {/* Row 2: Tool actions — separated from the title so portrait phones stay uncrowded */}
+        <div className="flex flex-wrap items-center gap-2 mt-3 mb-4">
+          <button
+            type="button"
+            onClick={() => openQuickSearch(search)}
+            aria-label="Hybride Schnellsuche öffnen (Cmd+K)"
+            className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+            style={{ color: 'var(--accent)', border: '1px solid var(--border)', background: 'var(--surface)' }}
+          >
+            <Search size={13} strokeWidth={1.75} />
+            <span>Suche</span>
+            <span className="hidden sm:inline opacity-65">⌘K</span>
+          </button>
+          {isOwner && (
+            <Link
+              href="/brain"
+              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+              style={{ color: 'var(--accent)', border: '1px solid var(--border)', background: 'var(--accent-tint)' }}
+            >
+              <Sparkles size={13} strokeWidth={1.75} />
+              <span>Brain</span>
             </Link>
-            {isOwner ? (
-              <>
-                <a
-                  href="/admin"
-                  className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-lg whitespace-nowrap"
-                  style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
-                >
-                  <Settings size={13} strokeWidth={1.75} />
-                  Prompts
-                </a>
-                <button
-                  onClick={async () => {
-                    await fetch('/api/auth/logout', { method: 'POST' })
-                    setIsOwner(false)
-                    setStats(null)
-                  }}
-                  className="text-xs px-3 py-1 rounded-lg"
-                  style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
-                >
-                  Abmelden
-                </button>
-              </>
-            ) : (
-              <a
-                href="/login"
-                className="text-xs px-3 py-1 rounded-lg"
-                style={{ color: 'var(--muted)', border: '1px solid var(--border)' }}
-              >
-                Anmelden
-              </a>
-            )}
-          </div>
+          )}
+          {/* Cross-nugget marks overview — public (marks are readable content
+              like the rest), reflects the currently active domain filter. */}
+          <Link
+            href={activeDomain ? `/denkspuren?domain=${activeDomain}` : '/denkspuren'}
+            className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+            style={{ color: 'var(--muted)', border: '1px solid var(--border)', background: 'var(--surface)' }}
+          >
+            <Footprints size={13} strokeWidth={1.75} />
+            <span>Denkspuren</span>
+          </Link>
+          {isOwner && (
+            <a
+              href="/admin"
+              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+              style={{ color: 'var(--muted)', border: '1px solid var(--border)', background: 'var(--surface)' }}
+            >
+              <Settings size={13} strokeWidth={1.75} />
+              <span>Prompts</span>
+            </a>
+          )}
         </div>
 
         {/* Domain filter */}

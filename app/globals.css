@@ -234,6 +234,7 @@ body {
 .app-content-shell {
   overflow-x: clip;
   max-width: 100%;
+  padding-top: env(safe-area-inset-top);
 }
 
 h1, h2, h3, .serif {
