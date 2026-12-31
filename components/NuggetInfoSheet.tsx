@@ -4,6 +4,8 @@ import { useCallback, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { X, Anchor, Sparkles, Plus, Waypoints, ArrowLeft } from 'lucide-react'
 import { useModalDialog } from '@/components/useModalDialog'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import type { LlmProviderChoice } from '@/lib/aiUsage'
 import type { DossierMeta } from '@/lib/dossierMeta'
 
 export interface InfoConceptLabel {
@@ -39,7 +41,7 @@ interface NuggetInfoSheetProps {
   isOwner: boolean
   analyzing: boolean
   analyzeError: string
-  onAnalyze: () => void
+  onAnalyze: (provider: LlmProviderChoice) => void
   onUnlinkConcept: (conceptId: string) => void
   onConceptLinked: () => Promise<void>
 }
@@ -98,6 +100,7 @@ export default function NuggetInfoSheet({
   const [pickedConcept, setPickedConcept] = useState<InfoConcept | null>(null)
   const [conceptNote, setConceptNote] = useState('')
   const [savingConcept, setSavingConcept] = useState(false)
+  const [provider, setProvider] = useLlmProviderChoice()
 
   const handleClose = useCallback(() => {
     setAddingConcept(false)
@@ -366,7 +369,7 @@ export default function NuggetInfoSheet({
                       {isOwner && (
                         <button
                           type="button"
-                          onClick={onAnalyze}
+                          onClick={() => onAnalyze(provider)}
                           disabled={analyzing}
                           aria-label={analyzedAt ? 'KI-Analyse erneut ausführen' : 'KI-Analyse ausführen'}
                           className="text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5"
@@ -398,6 +401,16 @@ export default function NuggetInfoSheet({
                       </Link>
                     </div>
                   </div>
+                  {isOwner && (
+                    <div className="mb-3">
+                      <LlmProviderPicker
+                        value={provider}
+                        onChange={setProvider}
+                        disabled={analyzing}
+                        compact
+                      />
+                    </div>
+                  )}
                   {analyzeError && (
                     <p className="text-xs mb-2" style={{ color: 'var(--accent)' }}>
                       {analyzeError}

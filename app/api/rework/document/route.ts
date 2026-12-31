@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { isOwner } from '@/lib/auth'
 import { CLAUDE_MODEL } from '@/lib/anthropic'
 import { htmlToMarkdown } from '@/lib/content'
-import { generateLlmReply } from '@/lib/llm'
+import { generateLlmReply, parseProviderChoice } from '@/lib/llm'
 import { buildDocumentReworkInstruction } from '@/lib/documentRework'
 
 export const dynamic = 'force-dynamic'
@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
     actions?: unknown
     prompt?: unknown
     title?: unknown
+    provider?: unknown
   }
   try {
     body = await req.json()
@@ -84,6 +85,7 @@ export async function POST(req: NextRequest) {
       ? body.prompt.trim().slice(0, MAX_CUSTOM_PROMPT_CHARS)
       : ''
   const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const provider = parseProviderChoice(body.provider)
 
   const instructions = buildDocumentReworkInstruction(actionIds, customPrompt)
   const userMessage = [
@@ -134,8 +136,10 @@ export async function POST(req: NextRequest) {
           messages: [{ role: 'user', content: userMessage }],
           maxTokens: 8192,
           temperature: 0.3,
+          provider,
           anthropicModel: CLAUDE_MODEL,
           timeoutMs: REWORK_TIMEOUT_MS,
+          operation: 'Komplett-Überarbeitung',
         })
 
         const markdown = unwrapOuterMarkdownFence(reply.text)
@@ -151,6 +155,7 @@ export async function POST(req: NextRequest) {
               model: reply.model,
               sourceChars: sourceMarkdown.length,
               resultChars: markdown.length,
+              aiUsage: reply.aiUsage,
             })}\n\n`,
           )
         }

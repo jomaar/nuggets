@@ -1,5 +1,11 @@
 import { prisma } from './prisma'
-import { anthropic, CLAUDE_MODEL, describeAiError, parseStructuredOutput } from './anthropic'
+import { CLAUDE_MODEL } from './anthropic'
+import {
+  generateStructuredLlmReply,
+  hasAnyLlmConfigured,
+  type AiUsageSummary,
+  type LlmProviderChoice,
+} from './llm'
 import { normalizeToHtml, htmlToPlain } from './content'
 
 const SYSTEM_PROMPT = `You are a knowledge graph assistant for a personal knowledge management app.
@@ -66,6 +72,8 @@ interface ExtractionOptions {
    * points). Passed as a high-priority system-prompt addition, never stored.
    */
   aiHint?: string
+  /** Optional per-operation LLM provider ('auto' | 'local' | 'anthropic' | 'gemini'). */
+  provider?: LlmProviderChoice
 }
 
 interface ExistingConceptsArg {
@@ -165,14 +173,14 @@ export async function extractAndLinkConcepts(
   nuggetId: string,
   text: string,
   options: ExtractionOptions = {}
-): Promise<{ ok: true; warning?: string } | { ok: false; error: string }> {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.warn('[concepts] ANTHROPIC_API_KEY not set — skipping extraction')
-    return { ok: false, error: 'KI nicht konfiguriert (kein API-Key hinterlegt).' }
+): Promise<{ ok: true; warning?: string; aiUsage?: AiUsageSummary } | { ok: false; error: string }> {
+  if (!hasAnyLlmConfigured()) {
+    console.warn('[concepts] No LLM provider configured — skipping extraction')
+    return { ok: false, error: 'KI nicht konfiguriert (kein Anbieter hinterlegt).' }
   }
   if (!text.trim()) return { ok: true }
 
-  const { domainId, reviseContent, aiHint } = options
+  const { domainId, reviseContent, aiHint, provider } = options
 
   try {
     // Cross-domain NEL (2026-07-25): every concept in the graph is offered for
@@ -223,97 +231,86 @@ export async function extractAndLinkConcepts(
     if (aiHint?.trim())
       systemPrompt += `\n\nADDITIONAL INSTRUCTION FROM THE USER for THIS specific note. This instruction has the HIGHEST PRIORITY: it OVERRIDES every other content instruction above (the revision rules, the domain prompt and the global addition) wherever they conflict. Treat it as the primary directive when revising, condensing or filtering the content, and strictly honor any length or content limits it states — even if that contradicts the generic rules. The ONLY thing it may NOT change is the structural output contract: you must still return your result as valid JSON matching the required output schema with all of its required fields. User instruction: ${aiHint.trim()}`
 
-    const response = await anthropic.messages.create({
-      model: CLAUDE_MODEL,
-      max_tokens: reviseContent ? 8192 : 4096,
+    const llmRes = await generateStructuredLlmReply<Partial<ClauseResult>>({
       system: systemPrompt,
-      output_config: {
-        format: {
-          type: 'json_schema',
-          schema: {
-            type: 'object',
-            properties: {
-              title: {
-                type: 'string',
-                description: 'Short title summarizing the note (max 80 chars, same language as note)',
+      userMessage,
+      schemaName: 'save_concepts',
+      schema: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: 'Short title summarizing the note (max 80 chars, same language as note)',
+          },
+          tags: {
+            type: 'array',
+            description: '2–4 short keyword tags in the note\'s language',
+            items: { type: 'string' },
+          },
+          sourceUrl: {
+            type: 'string',
+            description: 'URL found verbatim in the note text — omit if no URL present',
+          },
+          sourceLabel: {
+            type: 'string',
+            description: 'Short human-readable source name (YouTube, Wikipedia, domain, …)',
+          },
+          revisedContent: {
+            type: 'string',
+            description: 'Revised, restructured Markdown version of the note — only include if content revision was requested in the instructions',
+          },
+          existingConcepts: {
+            type: 'array',
+            description: 'Existing concepts from the list that apply to this note.',
+            items: {
+              type: 'object',
+              properties: {
+                id:        { type: 'string', description: 'Exact ID from the existing list' },
+                relevance: { type: 'number', description: '0.3–1.0' },
+                note:      { type: 'string', description: "The note's specific claim/stance on the concept — a proposition that could agree or conflict with another note's reading, NOT a topic label (same language as note)" },
               },
-              tags: {
-                type: 'array',
-                description: '2–4 short keyword tags in the note\'s language',
-                items: { type: 'string' },
-              },
-              sourceUrl: {
-                type: 'string',
-                description: 'URL found verbatim in the note text — omit if no URL present',
-              },
-              sourceLabel: {
-                type: 'string',
-                description: 'Short human-readable source name (YouTube, Wikipedia, domain, …)',
-              },
-              revisedContent: {
-                type: 'string',
-                description: 'Revised, restructured Markdown version of the note — only include if content revision was requested in the instructions',
-              },
-              existingConcepts: {
-                type: 'array',
-                description: 'Existing concepts from the list that apply to this note.',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id:        { type: 'string', description: 'Exact ID from the existing list' },
-                    relevance: { type: 'number', description: '0.3–1.0' },
-                    note:      { type: 'string', description: "The note's specific claim/stance on the concept — a proposition that could agree or conflict with another note's reading, NOT a topic label (same language as note)" },
-                  },
-                  required: ['id', 'relevance', 'note'],
-                  additionalProperties: false,
-                },
-              },
-              newConcepts: {
-                type: 'array',
-                description: 'New concepts not yet in the graph.',
-                items: {
-                  type: 'object',
-                  properties: {
-                    description: { type: 'string', description: 'One concise language-neutral sentence' },
-                    labels: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        properties: {
-                          language: { type: 'string', description: 'ISO code: de, en, el, he, …' },
-                          term:     { type: 'string' },
-                        },
-                        required: ['language', 'term'],
-                        additionalProperties: false,
-                      },
-                    },
-                    relevance: { type: 'number', description: '0.3–1.0' },
-                    note:      { type: 'string', description: "The note's specific claim/stance on the concept — a proposition that could agree or conflict with another note's reading, NOT a topic label (same language as note)" },
-                    whyNoExistingMatch: { type: 'string', description: 'One short sentence: why none of the existing concepts covers this idea' },
-                  },
-                  required: ['description', 'labels', 'relevance', 'note', 'whyNoExistingMatch'],
-                  additionalProperties: false,
-                },
-              },
+              required: ['id', 'relevance', 'note'],
+              additionalProperties: false,
             },
-            required: ['title', 'tags', 'existingConcepts', 'newConcepts'],
-            additionalProperties: false,
+          },
+          newConcepts: {
+            type: 'array',
+            description: 'New concepts not yet in the graph.',
+            items: {
+              type: 'object',
+              properties: {
+                description: { type: 'string', description: 'One concise language-neutral sentence' },
+                labels: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      language: { type: 'string', description: 'ISO code: de, en, el, he, …' },
+                      term:     { type: 'string' },
+                    },
+                    required: ['language', 'term'],
+                    additionalProperties: false,
+                  },
+                },
+                relevance: { type: 'number', description: '0.3–1.0' },
+                note:      { type: 'string', description: "The note's specific claim/stance on the concept — a proposition that could agree or conflict with another note's reading, NOT a topic label (same language as note)" },
+                whyNoExistingMatch: { type: 'string', description: 'One short sentence: why none of the existing concepts covers this idea' },
+              },
+              required: ['description', 'labels', 'relevance', 'note', 'whyNoExistingMatch'],
+              additionalProperties: false,
+            },
           },
         },
+        required: ['title', 'tags', 'existingConcepts', 'newConcepts'],
+        additionalProperties: false,
       },
-      messages: [{ role: 'user', content: userMessage }],
+      maxTokens: reviseContent ? 8192 : 4096,
+      provider,
+      anthropicModel: CLAUDE_MODEL,
+      operation: reviseContent ? 'Analyse & Überarbeitung' : 'Konzept-Analyse',
     })
 
-    if (response.stop_reason === 'max_tokens') {
-      console.error(`[concepts] nugget ${nuggetId}: response truncated at max_tokens`)
-      return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
-    }
-
-    const rawResult = parseStructuredOutput<Partial<ClauseResult>>(response)
-    if (!rawResult) {
-      console.error('[concepts] response had no valid structured JSON payload', { stopReason: response.stop_reason })
-      return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
-    }
+    const rawResult = llmRes.data
     const clampRelevance = (v: unknown) =>
       typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0.1, v)) : 0.5
 
@@ -375,14 +372,16 @@ export async function extractAndLinkConcepts(
       newConcepts: normalizedNew,
     }
 
-    // Persist token usage
-    await prisma.nugget.update({
-      where: { id: nuggetId },
-      data: {
-        aiInputTokens:  { increment: response.usage.input_tokens },
-        aiOutputTokens: { increment: response.usage.output_tokens },
-      },
-    })
+    // Persist paid cloud token usage (skip local LM Studio so cumulative USD stats stay accurate)
+    if (llmRes.provider !== 'local') {
+      await prisma.nugget.update({
+        where: { id: nuggetId },
+        data: {
+          aiInputTokens:  { increment: llmRes.usage.inputTokens },
+          aiOutputTokens: { increment: llmRes.usage.outputTokens },
+        },
+      })
+    }
 
     // Update title, tags, and source URL (only fields not already set by the user)
     const nugget = await prisma.nugget.findUnique({
@@ -454,15 +453,16 @@ export async function extractAndLinkConcepts(
 
     await prisma.nugget.update({ where: { id: nuggetId }, data: { analyzedAt: new Date() } })
 
-    console.log(`[concepts] nugget ${nuggetId}: title="${result.title}", tags=${JSON.stringify(result.tags)}, ${existingToLink.length}/${result.existingConcepts?.length ?? 0} matched, ${newToCreate.length}/${result.newConcepts?.length ?? 0} new (budget ${maxTotal} total / ${maxNew} new)`)
+    console.log(`[concepts] nugget ${nuggetId} (${llmRes.providerLabel}/${llmRes.model}): title="${result.title}", tags=${JSON.stringify(result.tags)}, ${existingToLink.length}/${result.existingConcepts?.length ?? 0} matched, ${newToCreate.length}/${result.newConcepts?.length ?? 0} new (budget ${maxTotal} total / ${maxNew} new)`)
     return {
       ok: true,
+      aiUsage: llmRes.aiUsage,
       ...(flaggedLabels.length > 0 && {
         warning: `Möglicher Namenskonflikt in neuen Konzepten: ${flaggedLabels.join(', ')}. Bitte in „Konzepte" prüfen.`,
       }),
     }
   } catch (err) {
     console.error('[concepts] extraction failed:', err)
-    return { ok: false, error: describeAiError(err) }
+    return { ok: false, error: err instanceof Error ? err.message : 'KI-Anfrage fehlgeschlagen.' }
   }
 }

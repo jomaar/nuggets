@@ -4,6 +4,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Eye, FileText, Sparkles, X } from 'lucide-react'
 import { useModalDialog } from '@/components/useModalDialog'
 import ToggleSwitch from '@/components/ToggleSwitch'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { AiUsageBadge } from '@/components/AiUsageToast'
+import { recordAiUsage } from '@/lib/aiTelemetry'
+import type { AiUsageSummary } from '@/lib/aiUsage'
 import { normalizeToHtml } from '@/lib/content'
 import {
   DOCUMENT_REWORK_ACTIONS,
@@ -33,6 +37,7 @@ interface ReworkResult {
   model: string
   sourceChars: number
   resultChars: number
+  aiUsage: AiUsageSummary | null
 }
 
 /**
@@ -62,6 +67,7 @@ export default function WholeNuggetReworkSheet({
 
   const [selectedActions, setSelectedActions] = useState<DocumentReworkActionId[]>([])
   const [customPrompt, setCustomPrompt] = useState('')
+  const [provider, setProvider] = useLlmProviderChoice()
   const [loading, setLoading] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [creating, setCreating] = useState(false)
@@ -121,6 +127,7 @@ export default function WholeNuggetReworkSheet({
           actions: selectedActions,
           prompt: customPrompt,
           title: originalTitle,
+          provider,
         }),
       })
 
@@ -191,12 +198,14 @@ export default function WholeNuggetReworkSheet({
         throw new Error('KI lieferte ein leeres Ergebnis.')
       }
 
+      const recordedUsage = recordAiUsage(data.aiUsage, 'Komplett-Überarbeitung')
       const next: ReworkResult = {
         markdown: data.markdown,
         providerLabel: (typeof data.providerLabel === 'string' && data.providerLabel) || 'KI',
         model: typeof data.model === 'string' ? data.model : '',
         sourceChars: Number(data.sourceChars) || 0,
         resultChars: Number(data.resultChars) || 0,
+        aiUsage: recordedUsage,
       }
       setResult(next)
       setEditedMarkdown(next.markdown)
@@ -230,12 +239,14 @@ export default function WholeNuggetReworkSheet({
           // Text was already polished explicitly — never run a second AI rewrite.
           reviseContent: false,
           analyze: analyzeNow,
+          provider,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data?.id) {
         throw new Error(data?.error || `Anlegen fehlgeschlagen (HTTP ${res.status}).`)
       }
+      if (data?.aiUsage) recordAiUsage(data.aiUsage, 'Konzept-Analyse')
       handleClose()
       onCreated(data.id as string)
     } catch (e) {
@@ -320,6 +331,12 @@ export default function WholeNuggetReworkSheet({
                 dein Original, alle Markierungen und Lesezeichen bleiben unverändert.
               </p>
 
+              <LlmProviderPicker
+                value={provider}
+                onChange={setProvider}
+                disabled={busy}
+              />
+
               <section className="flex flex-col gap-2">
                 <h2 className="text-[11px] font-medium tracking-widest uppercase" style={{ color: 'var(--muted)' }}>
                   Aktionen (kombinierbar)
@@ -388,15 +405,18 @@ export default function WholeNuggetReworkSheet({
             </>
           ) : (
             <>
-              {/* Provider & length comparison */}
+              {/* Provider, tokens/cost & length comparison */}
               <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full"
-                  style={{ background: 'var(--warm)', color: 'var(--muted)' }}
-                >
-                  <Sparkles size={12} style={{ color: 'var(--accent)' }} />
-                  {result.providerLabel}{result.model ? ` · ${result.model}` : ''}
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full"
+                    style={{ background: 'var(--warm)', color: 'var(--muted)' }}
+                  >
+                    <Sparkles size={12} style={{ color: 'var(--accent)' }} />
+                    {result.providerLabel}{result.model ? ` · ${result.model}` : ''}
+                  </span>
+                  <AiUsageBadge usage={result.aiUsage} />
+                </div>
                 {deltaLabel && (
                   <span className="tabular-nums" style={{ color: 'var(--muted)' }}>
                     {deltaLabel}

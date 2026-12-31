@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isOwner } from '@/lib/auth'
 import { parseDossierMeta } from '@/lib/dossierMeta'
-import { generateLlmReply, type LlmMessage } from '@/lib/llm'
+import { generateLlmReply, parseProviderChoice, type LlmMessage } from '@/lib/llm'
 
 const MAX_SECTION_CHARS = 16_000
 const MAX_QUESTION_CHARS = 2_000
@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
     sectionText?: unknown
     question?: unknown
     history?: unknown
+    provider?: unknown
   }
   try {
     body = await req.json()
@@ -48,6 +49,7 @@ export async function POST(req: NextRequest) {
   const sectionHeading = typeof body.sectionHeading === 'string' ? body.sectionHeading.trim().slice(0, 240) : ''
   const sectionText = typeof body.sectionText === 'string' ? body.sectionText.trim().slice(0, MAX_SECTION_CHARS) : ''
   const question = typeof body.question === 'string' ? body.question.trim().slice(0, MAX_QUESTION_CHARS) : ''
+  const provider = parseProviderChoice(body.provider)
 
   if (!nuggetId || !question) {
     return NextResponse.json({ error: 'nuggetId und Frage sind erforderlich.' }, { status: 400 })
@@ -122,6 +124,9 @@ export async function POST(req: NextRequest) {
       messages,
       maxTokens: 4096,
       temperature: 0.35,
+      provider,
+      geminiThinkingLevel: 'MEDIUM',
+      operation: 'Abschnitt fragen',
     })
 
     return NextResponse.json({
@@ -129,6 +134,7 @@ export async function POST(req: NextRequest) {
       provider: reply.provider,
       providerLabel: reply.providerLabel,
       model: reply.model,
+      aiUsage: reply.aiUsage,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'KI-Anfrage fehlgeschlagen.'

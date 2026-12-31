@@ -5,6 +5,7 @@ import TabBar from '@/components/TabBar'
 import QuickSearchModal from '@/components/QuickSearchModal'
 import KnowledgeCompass from '@/components/KnowledgeCompass'
 import DeployToast from '@/components/DeployToast'
+import AiUsageToast from '@/components/AiUsageToast'
 import { OwnerProvider } from '@/components/OwnerContext'
 import { TabsProvider } from '@/components/TabsContext'
 import { isOwner } from '@/lib/auth'
@@ -132,6 +133,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <QuickSearchModal />
             <KnowledgeCompass />
             <DeployToast currentVersion={buildVersion} />
+            <AiUsageToast />
             <BottomNav />
             <div className="app-content-shell">
               <div className="max-w-2xl mx-auto px-4 pb-24">

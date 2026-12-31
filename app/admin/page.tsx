@@ -207,9 +207,9 @@ export default function AdminPage() {
                 </strong>
               </span>
               <span className="px-2.5 py-1 rounded-lg" style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
-                Gemini:{' '}
+                Gemini Neon:{' '}
                 <strong style={{ color: llmStatus.gemini.configured ? 'var(--accent)' : 'var(--muted)' }}>
-                  {llmStatus.gemini.configured ? llmStatus.gemini.model : 'aus'}
+                  {llmStatus.gemini.configured ? llmStatus.gemini.model : 'nicht konfiguriert (GEMINI_API_KEY)'}
                 </strong>
               </span>
             </div>

@@ -13,6 +13,10 @@ import type { MarkCoachAdvice, MarkCoachSuggestion } from '@/lib/markCoach'
 import type { MarkCoachTarget } from '@/components/NuggetEditor'
 import { commentMarkdownToHtml } from '@/lib/content'
 import { openKnowledgeCompass } from '@/components/KnowledgeCompass'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { AiUsageBadge } from '@/components/AiUsageToast'
+import { getSavedProviderChoice, recordAiUsage } from '@/lib/aiTelemetry'
+import type { AiUsageSummary, LlmProviderChoice } from '@/lib/aiUsage'
 
 interface FollowUpTurn {
   id: string
@@ -20,6 +24,7 @@ interface FollowUpTurn {
   content: string
   providerLabel?: string
   model?: string
+  aiUsage?: AiUsageSummary | null
 }
 
 const FOLLOWUP_STARTERS = [
@@ -57,6 +62,9 @@ export default function MarkCoachSheet({
   const [error, setError] = useState('')
   const [advice, setAdvice] = useState<MarkCoachAdvice | null>(null)
   const [providerInfo, setProviderInfo] = useState<string>('')
+  const [initialUsage, setInitialUsage] = useState<AiUsageSummary | null>(null)
+  const [provider, setProvider] = useLlmProviderChoice()
+  const [requestedProvider, setRequestedProvider] = useState<LlmProviderChoice>(() => getSavedProviderChoice())
   const [appliedKeys, setAppliedKeys] = useState<Record<string, boolean>>({})
   const [applyWarning, setApplyWarning] = useState('')
   const [applyingTemplate, setApplyingTemplate] = useState(false)
@@ -72,7 +80,7 @@ export default function MarkCoachSheet({
   const scrollRef = useRef<HTMLDivElement>(null)
   const turnSeqRef = useRef(0)
 
-  // Fetch initial structured coaching advice on mount (or explicit retry)
+  // Fetch initial structured coaching advice on mount (or explicit retry / provider change)
   useEffect(() => {
     let cancelled = false
     fetch('/api/mark-coach', {
@@ -82,6 +90,7 @@ export default function MarkCoachSheet({
         nuggetId,
         selectedText: target.selectedText,
         surroundingText: target.surroundingText,
+        provider: requestedProvider,
       }),
     })
       .then(async res => {
@@ -94,6 +103,7 @@ export default function MarkCoachSheet({
       .then(data => {
         if (cancelled) return
         setAdvice(data.advice ?? null)
+        setInitialUsage(recordAiUsage(data.aiUsage, 'Markier-Coach'))
         setProviderInfo(
           data.providerLabel && data.model
             ? `${data.providerLabel} · ${data.model}`
@@ -109,7 +119,7 @@ export default function MarkCoachSheet({
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [nuggetId, target.selectedText, target.surroundingText, reloadNonce])
+  }, [nuggetId, target.selectedText, target.surroundingText, reloadNonce, requestedProvider])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -213,6 +223,7 @@ export default function MarkCoachSheet({
           question: q,
           previousAdviceSummary: summary,
           history,
+          provider,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -220,6 +231,7 @@ export default function MarkCoachSheet({
         setFollowupError(data.error || `Anfrage fehlgeschlagen (HTTP ${res.status}).`)
         return
       }
+      const recordedUsage = recordAiUsage(data.aiUsage, 'Markier-Coach Nachfrage')
       setTurns(prev => [
         ...prev,
         {
@@ -228,6 +240,7 @@ export default function MarkCoachSheet({
           content: data.answer || '',
           providerLabel: data.providerLabel,
           model: data.model,
+          aiUsage: recordedUsage,
         },
       ])
     } catch {
@@ -307,6 +320,26 @@ export default function MarkCoachSheet({
         >
           <X size={17} />
         </button>
+      </div>
+
+      {/* Provider switcher bar (re-runs initial analysis on explicit change) */}
+      <div
+        className="px-4 py-2 flex items-center justify-between gap-2 flex-wrap flex-shrink-0"
+        style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg)' }}
+      >
+        <LlmProviderPicker
+          value={provider}
+          onChange={next => {
+            setProvider(next)
+            setRequestedProvider(next)
+            setLoading(true)
+            setError('')
+            setReloadNonce(n => n + 1)
+          }}
+          disabled={loading || sending}
+          compact
+        />
+        {initialUsage && <AiUsageBadge usage={initialUsage} />}
       </div>
 
       {/* Body */}

@@ -2,7 +2,7 @@ import { prisma } from '@/lib/prisma'
 import { fallbackTitle } from '@/lib/content'
 import { encodeAnchorToken, type AnchorToken } from '@/lib/bookmarkLink'
 import { runHybridSearch, type SearchResultKind } from '@/lib/hybridSearch'
-import { generateLlmReply, type LlmMessage } from '@/lib/llm'
+import { generateLlmReply, type AiUsageSummary, type LlmMessage, type LlmProviderChoice } from '@/lib/llm'
 
 /**
  * Global "Frag dein Brain" RAG engine (ChatBrain Phase C / Stufe 3).
@@ -36,6 +36,7 @@ export interface BrainChatReply {
   model: string
   semanticUsed: boolean
   sources: BrainSource[]
+  aiUsage: AiUsageSummary
 }
 
 const BRAIN_SYSTEM_PROMPT = `Du bist das persönliche Studien- und Denk-Brain des Nutzers („Frag dein Brain“).
@@ -222,6 +223,7 @@ export async function gatherBrainContext(query: string): Promise<{
 export async function askBrain(args: {
   question: string
   history?: LlmMessage[]
+  provider?: LlmProviderChoice
 }): Promise<BrainChatReply> {
   const { sources, contextBlock, semanticUsed } = await gatherBrainContext(args.question)
   const history = (args.history ?? []).slice(-10)
@@ -231,6 +233,9 @@ export async function askBrain(args: {
     messages: [...history, { role: 'user', content: args.question }],
     maxTokens: 1800,
     temperature: 0.35,
+    provider: args.provider,
+    geminiThinkingLevel: 'MEDIUM',
+    operation: 'Frag dein Brain',
   })
 
   return {
@@ -240,5 +245,6 @@ export async function askBrain(args: {
     model: reply.model,
     semanticUsed,
     sources,
+    aiUsage: reply.aiUsage,
   }
 }

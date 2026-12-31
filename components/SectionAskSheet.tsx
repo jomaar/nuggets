@@ -4,6 +4,10 @@ import { useState, useRef, useEffect } from 'react'
 import { X, Send, Sparkles, Maximize2, Minimize2, MessageSquarePlus, Check, Loader2 } from 'lucide-react'
 import { commentMarkdownToHtml } from '@/lib/content'
 import type { AnchorToken } from '@/lib/bookmarkLink'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { AiUsageBadge } from '@/components/AiUsageToast'
+import { recordAiUsage } from '@/lib/aiTelemetry'
+import type { AiUsageSummary } from '@/lib/aiUsage'
 
 export interface AskSectionTarget {
   heading: string
@@ -17,6 +21,7 @@ interface Turn {
   content: string
   providerLabel?: string
   model?: string
+  aiUsage?: AiUsageSummary | null
   pinnedAnnotationId?: string
   questionForPin?: string
 }
@@ -57,6 +62,7 @@ export default function SectionAskSheet({
 }: SectionAskSheetProps) {
   const [turns, setTurns] = useState<Turn[]>([])
   const [question, setQuestion] = useState('')
+  const [provider, setProvider] = useLlmProviderChoice()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -106,6 +112,7 @@ export default function SectionAskSheet({
           sectionText: target.text,
           question: q,
           history,
+          provider,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -113,12 +120,14 @@ export default function SectionAskSheet({
         setError(data.error || `Anfrage fehlgeschlagen (HTTP ${res.status}).`)
         return
       }
+      const recordedUsage = recordAiUsage(data.aiUsage, 'Abschnitt fragen')
       const assistantTurn: Turn = {
         id: `a-${++turnSeqRef.current}`,
         role: 'assistant',
         content: data.answer || '',
         providerLabel: data.providerLabel,
         model: data.model,
+        aiUsage: recordedUsage,
         questionForPin: q,
       }
       setTurns(prev => [...prev, assistantTurn])
@@ -206,6 +215,19 @@ export default function SectionAskSheet({
         </button>
       </div>
 
+      {/* Compact provider selector bar */}
+      <div
+        className="px-4 py-2 flex-shrink-0"
+        style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg)' }}
+      >
+        <LlmProviderPicker
+          value={provider}
+          onChange={setProvider}
+          disabled={sending}
+          compact
+        />
+      </div>
+
       {/* Messages area */}
       <div
         ref={scrollRef}
@@ -274,9 +296,15 @@ export default function SectionAskSheet({
                   className="flex items-center justify-between gap-2 pt-2 flex-wrap"
                   style={{ borderTop: '1px solid var(--border)' }}
                 >
-                  <span className="text-[10px] truncate" style={{ color: 'var(--muted)' }}>
-                    {[turn.providerLabel, turn.model].filter(Boolean).join(' · ')}
-                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    {turn.aiUsage ? (
+                      <AiUsageBadge usage={turn.aiUsage} />
+                    ) : (
+                      <span className="text-[10px] truncate" style={{ color: 'var(--muted)' }}>
+                        {[turn.providerLabel, turn.model].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
+                  </div>
                   {target.anchor && (
                     turn.pinnedAnnotationId ? (
                       <button

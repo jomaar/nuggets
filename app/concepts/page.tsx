@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { Lightbulb, Sparkles } from 'lucide-react'
 import { useOwner } from '@/components/OwnerContext'
 import InsightCard from '@/components/InsightCard'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { recordAiUsage } from '@/lib/aiTelemetry'
 import { communityColor } from '@/lib/communityColor'
 
 interface Label {
@@ -57,6 +59,7 @@ function visualScale(count: number, min: number, max: number) {
 
 export default function ConceptsPage() {
   const { isOwner } = useOwner()
+  const [provider, setProvider]     = useLlmProviderChoice()
   const [concepts, setConcepts]     = useState<Concept[]>([])
   const [search, setSearch]         = useState('')
   const [loading, setLoading]       = useState(true)
@@ -120,17 +123,18 @@ export default function ConceptsPage() {
       const res = await fetch('/api/insights/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'theme' }),
+        body: JSON.stringify({ kind: 'theme', provider }),
       })
       const data = await res.json()
       if (!res.ok) { setFeedError(data.error ?? 'KI-Anfrage fehlgeschlagen.'); return }
+      if (data.aiUsage) recordAiUsage(data.aiUsage)
       await loadFeed()
     } catch {
       setFeedError('Netzwerkfehler.')
     } finally {
       setGeneratingThemes(false)
     }
-  }, [loadFeed])
+  }, [loadFeed, provider])
 
   /** Keep/dismiss on a feed card (the PATCH lives in InsightCard; this syncs the list). */
   const applyStatus = useCallback((insightId: string, status: 'kept' | 'dismissed') => {
@@ -264,7 +268,7 @@ export default function ConceptsPage() {
           shows which concept it lives on and jumps to the relevant spot. */}
       {!loading && (feed.length > 0 || isOwner) && (
         <section>
-          <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex items-center justify-between gap-3 mb-3">
             <p className="text-xs tracking-widest uppercase flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
               <Lightbulb size={13} />
               Denkanstöße
@@ -282,6 +286,16 @@ export default function ConceptsPage() {
               </button>
             )}
           </div>
+          {isOwner && (
+            <div className="mb-4">
+              <LlmProviderPicker
+                value={provider}
+                onChange={setProvider}
+                disabled={generatingThemes}
+                compact
+              />
+            </div>
+          )}
 
           {feedError && (
             <p className="text-xs mb-3" style={{ color: 'var(--act-delete, #c0392b)' }}>{feedError}</p>

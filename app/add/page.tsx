@@ -10,6 +10,8 @@ import { countPlainText } from '@/lib/textStats'
 import DomainChips from '@/components/DomainChips'
 import TextStatsBar from '@/components/TextStatsBar'
 import GoogleDocPicker, { type PickedGoogleDoc } from '@/components/GoogleDocPicker'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { recordAiUsage } from '@/lib/aiTelemetry'
 import { useOwner } from '@/components/OwnerContext'
 import { getLastDomainSlug, setLastDomainSlug } from '@/lib/lastDomain'
 import { takeToolsHandoff } from '@/lib/toolsHandoff'
@@ -47,6 +49,7 @@ export default function AddPage() {
   const [aiHint, setAiHint]           = useState('')
   // Sammelmodus: off = save without AI analysis; it's triggered later from the single view
   const [analyzeNow, setAnalyzeNow]   = useState(true)
+  const [provider, setProvider]       = useLlmProviderChoice()
   const [title, setTitle]             = useState('')
   // Structured dossier metadata extracted from YAML frontmatter (corpus_scope, personal_anchors, id, date).
   const [dossierMeta, setDossierMeta] = useState<DossierMeta | null>(null)
@@ -322,6 +325,7 @@ export default function AddPage() {
           analyze: analyzeNow,
           reviseContent: analyzeNow && reviseContent,
           aiHint: analyzeNow ? (aiHint.trim() || null) : null,
+          provider: analyzeNow ? provider : undefined,
         }),
       })
       // Stay on the freshly created nugget's read view so the user can see how
@@ -329,6 +333,12 @@ export default function AddPage() {
       // to the «alle» list. Fall back to the list if the response lacks an id.
       if (res.ok) {
         const created = await res.json()
+        if (created?.aiUsage) {
+          recordAiUsage(
+            created.aiUsage,
+            analyzeNow && reviseContent ? 'Analyse & Überarbeitung' : 'Konzept-Analyse',
+          )
+        }
         if (created?.aiWarning && created?.id) {
           setShowConfirm(false)
           setAiWarning({ message: created.aiWarning, nuggetId: created.id })
@@ -782,6 +792,15 @@ export default function AddPage() {
                 </p>
               )}
             </div>
+
+            {/* Per-note LLM provider & instruction — only meaningful when analysing now */}
+            {analyzeNow && (
+              <LlmProviderPicker
+                value={provider}
+                onChange={setProvider}
+                disabled={saving}
+              />
+            )}
 
             {/* Per-note AI instruction (Phase 5c) — only meaningful when analysing now */}
             {analyzeNow && <div>

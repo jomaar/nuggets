@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { anthropic, CLAUDE_MODEL, describeAiError } from '@/lib/anthropic'
+import { CLAUDE_MODEL } from '@/lib/anthropic'
+import { generateLlmReply, parseProviderChoice } from '@/lib/llm'
 
 /** Returns true if the request carries a valid owner session cookie. */
 function isOwner(req: NextRequest): boolean {
@@ -28,16 +29,13 @@ Behalte die ursprüngliche Bedeutung bei, sofern die Anweisung nichts anderes ve
 
 /**
  * POST /api/rework — rework a selected passage with a free-text instruction.
- * Owner-only (it spends AI budget). Body: { text, prompt }. Returns { result }.
- * Used by the edit view's selection popup; the result replaces the selection.
+ * Owner-only (it spends AI budget). Body: { text, prompt, provider? }.
+ * Returns { result, provider, providerLabel, model, aiUsage }.
  */
 export async function POST(req: NextRequest) {
   if (!isOwner(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return NextResponse.json({ error: 'KI nicht konfiguriert' }, { status: 503 })
-  }
 
-  let body: { text?: unknown; prompt?: unknown }
+  let body: { text?: unknown; prompt?: unknown; provider?: unknown }
   try {
     body = await req.json()
   } catch {
@@ -46,12 +44,11 @@ export async function POST(req: NextRequest) {
 
   const text = typeof body.text === 'string' ? body.text.trim() : ''
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+  const provider = parseProviderChoice(body.provider)
   if (!text) return NextResponse.json({ error: 'Kein Text markiert' }, { status: 400 })
 
   try {
-    const response = await anthropic.messages.create({
-      model: CLAUDE_MODEL,
-      max_tokens: MAX_TOKENS,
+    const reply = await generateLlmReply({
       system: SYSTEM_PROMPT,
       messages: [
         {
@@ -59,18 +56,25 @@ export async function POST(req: NextRequest) {
           content: `Anweisung: ${prompt || '(keine — verbessere Klarheit und Lesefluss)'}\n\nAbschnitt:\n${text}`,
         },
       ],
+      maxTokens: MAX_TOKENS,
+      temperature: 0.3,
+      provider,
+      anthropicModel: CLAUDE_MODEL,
+      operation: 'Passage überarbeiten',
     })
 
-    // Concatenate the text blocks; the contract forbids any non-text output.
-    const result = response.content
-      .map(block => (block.type === 'text' ? block.text : ''))
-      .join('')
-      .trim()
-
+    const result = reply.text.trim()
     if (!result) return NextResponse.json({ error: 'Leeres Ergebnis' }, { status: 502 })
-    return NextResponse.json({ result })
+    return NextResponse.json({
+      result,
+      provider: reply.provider,
+      providerLabel: reply.providerLabel,
+      model: reply.model,
+      aiUsage: reply.aiUsage,
+    })
   } catch (error) {
     console.error('[rework] failed:', error)
-    return NextResponse.json({ error: describeAiError(error) }, { status: 502 })
+    const message = error instanceof Error ? error.message : 'KI-Anfrage fehlgeschlagen.'
+    return NextResponse.json({ error: message }, { status: 502 })
   }
 }

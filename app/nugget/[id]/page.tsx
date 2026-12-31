@@ -15,6 +15,8 @@ import NuggetGlossaryModal from '@/components/NuggetGlossaryModal'
 import NuggetMarksSheet, { type DocumentMarkEntry } from '@/components/NuggetMarksSheet'
 import { useSpeech } from '@/components/useSpeech'
 import { FloatingSpeechToggle } from '@/components/SpeechPlayer'
+import { recordAiUsage } from '@/lib/aiTelemetry'
+import type { LlmProviderChoice } from '@/lib/aiUsage'
 import { useSelectionRange } from '@/components/useSelectionRange'
 import { useNearbySourceHighlight } from '@/components/useNearbySourceHighlight'
 import DomainIcon from '@/components/DomainIcon'
@@ -1428,16 +1430,23 @@ export default function NuggetDetailPage() {
    * replaces only the AI edges — hand-made links survive — so it is confirmed
    * first; a never-analysed nugget starts straight away.
    */
-  const analyzeNugget = async () => {
+  const analyzeNugget = async (provider?: LlmProviderChoice) => {
     if (!nugget || analyzing) return
     if (nugget.analyzedAt && !confirm('KI-Analyse erneut ausführen? Die KI-Konzepte werden neu bestimmt, manuelle Verknüpfungen bleiben.')) return
     setAnalyzing(true)
     setAnalyzeError('')
     try {
-      const res = await fetch(`/api/nuggets/${id}/analyze`, { method: 'POST' })
+      const res = await fetch(`/api/nuggets/${id}/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: provider ?? 'auto' }),
+      })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) setAnalyzeError(body.error ?? `Analyse fehlgeschlagen (HTTP ${res.status}).`)
-      else if (body.warning) setAnalyzeError(body.warning)
+      else {
+        if (body.aiUsage) recordAiUsage(body.aiUsage, 'Konzept-Analyse')
+        if (body.warning) setAnalyzeError(body.warning)
+      }
       await load()
     } catch {
       setAnalyzeError('Analyse fehlgeschlagen (Netzwerk).')

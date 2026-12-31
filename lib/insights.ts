@@ -1,6 +1,13 @@
 import { createHash } from 'crypto'
 import { prisma } from './prisma'
-import { anthropic, CLAUDE_MODEL, describeAiError, parseStructuredOutput } from './anthropic'
+import { CLAUDE_MODEL } from './anthropic'
+import {
+  generateStructuredLlmReply,
+  hasAnyLlmConfigured,
+  type AiUsageSummary,
+  type LlmProviderChoice,
+} from './llm'
+import { buildAiUsageSummary } from './aiUsage'
 import { fallbackTitle } from './content'
 import { KnowledgeGraph } from './graph'
 import { detectConceptCommunities, type ConceptCommunity } from './conceptCommunities'
@@ -109,7 +116,7 @@ Strenge Regeln:
 - Antworte in der Sprache der Notizen (überwiegend Deutsch).
 - Gib das Ergebnis ausschließlich als strukturiertes JSON gemäß dem vorgegebenen Schema zurück.`
 
-type GenResult = { ok: true; insights: Insight[] } | { ok: false; error: string }
+type GenResult = { ok: true; insights: Insight[]; aiUsage?: AiUsageSummary } | { ok: false; error: string }
 
 /** One insight the engine wants persisted (before token/kind/hash are attached). */
 interface NewInsightRow {
@@ -120,7 +127,7 @@ interface NewInsightRow {
 
 /** What an engine's synthesis step returns: the rows to persist + the call's token usage. */
 type Synthesis =
-  | { ok: true; rows: NewInsightRow[]; inputTokens: number; outputTokens: number }
+  | { ok: true; rows: NewInsightRow[]; inputTokens: number; outputTokens: number; model: string; aiUsage: AiUsageSummary }
   | { ok: false; error: string }
 
 /**
@@ -162,7 +169,19 @@ async function cacheOrGenerate(
     orderBy: { createdAt: 'asc' },
   })
   if (cached.length > 0) {
-    return { ok: true, insights: cached.filter(i => i.status !== 'dismissed') }
+    return {
+      ok: true,
+      insights: cached.filter(i => i.status !== 'dismissed'),
+      aiUsage: buildAiUsageSummary({
+        operation: `Insights (${KIND_LABEL[kind] ?? kind})`,
+        provider: 'anthropic',
+        providerLabel: 'Cache',
+        model: cached[0]?.model || CLAUDE_MODEL,
+        inputTokens: 0,
+        outputTokens: 0,
+        cached: true,
+      }),
+    }
   }
 
   await prisma.insight.deleteMany({
@@ -184,7 +203,7 @@ async function cacheOrGenerate(
         anchorConceptId: conceptId,
         refs: JSON.stringify(r.refs),
         inputHash,
-        model: CLAUDE_MODEL,
+        model: result.model,
         inputTokens: i === 0 ? result.inputTokens : 0,
         outputTokens: i === 0 ? result.outputTokens : 0,
       },
@@ -192,7 +211,7 @@ async function cacheOrGenerate(
     created.push(insight)
   }
 
-  return { ok: true, insights: created }
+  return { ok: true, insights: created, aiUsage: result.aiUsage }
 }
 
 /**
@@ -208,8 +227,8 @@ async function generateForConcept(
   minReadings: number,
   synthesize: (distilled: ConceptDistillation) => Promise<Synthesis>,
 ): Promise<GenResult> {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return { ok: false, error: 'KI nicht konfiguriert (kein API-Key hinterlegt).' }
+  if (!hasAnyLlmConfigured()) {
+    return { ok: false, error: 'KI nicht konfiguriert (kein Anbieter hinterlegt).' }
   }
 
   const distilled = await distillConcept(conceptId)
@@ -235,54 +254,45 @@ interface TensionOutput {
  * between how different nuggets read the same concept. Needs ≥2 readings. The
  * cache/sweep/token machinery lives in `generateForConcept`.
  */
-export function generateTensions(conceptId: string): Promise<GenResult> {
+export function generateTensions(conceptId: string, provider?: LlmProviderChoice): Promise<GenResult> {
   return generateForConcept(conceptId, 'tension', 2, async distilled => {
     try {
-      const response = await anthropic.messages.create({
-        model: CLAUDE_MODEL,
-        max_tokens: 2048,
+      const llmRes = await generateStructuredLlmReply<TensionOutput>({
         system: TENSION_SYSTEM_PROMPT,
-        output_config: {
-          format: {
-            type: 'json_schema',
-            schema: {
-              type: 'object',
-              properties: {
-                tensions: {
-                  type: 'array',
-                  description: 'Distinct genuine tensions. Empty array if the readings are coherent.',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      readingA: { type: 'integer', description: 'Number of the first reading in tension' },
-                      readingB: { type: 'integer', description: 'Number of the second reading in tension' },
-                      title: { type: 'string', description: 'The tension as one pointed line (question or thesis), language of the notes' },
-                      body: { type: 'string', description: '2–4 sentences: what exactly is in tension and why it is worth thinking about. Markdown allowed.' },
-                    },
-                    required: ['readingA', 'readingB', 'title', 'body'],
-                    additionalProperties: false,
-                  },
+        userMessage: buildUserMessage(distilled),
+        schemaName: 'save_tensions',
+        schema: {
+          type: 'object',
+          properties: {
+            tensions: {
+              type: 'array',
+              description: 'Distinct genuine tensions. Empty array if the readings are coherent.',
+              items: {
+                type: 'object',
+                properties: {
+                  readingA: { type: 'integer', description: 'Number of the first reading in tension' },
+                  readingB: { type: 'integer', description: 'Number of the second reading in tension' },
+                  title: { type: 'string', description: 'The tension as one pointed line (question or thesis), language of the notes' },
+                  body: { type: 'string', description: '2–4 sentences: what exactly is in tension and why it is worth thinking about. Markdown allowed.' },
                 },
+                required: ['readingA', 'readingB', 'title', 'body'],
+                additionalProperties: false,
               },
-              required: ['tensions'],
-              additionalProperties: false,
             },
           },
+          required: ['tensions'],
+          additionalProperties: false,
         },
-        messages: [{ role: 'user', content: buildUserMessage(distilled) }],
+        maxTokens: 2048,
+        provider,
+        anthropicModel: CLAUDE_MODEL,
+        operation: 'Insights (Spannung)',
       })
 
-      if (response.stop_reason === 'max_tokens') {
-        return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
-      }
-      const out = parseStructuredOutput<TensionOutput>(response)
-      if (!out) {
-        return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
-      }
-      const tensions = Array.isArray(out.tensions) ? out.tensions : []
+      const tensions = Array.isArray(llmRes.data.tensions) ? llmRes.data.tensions : []
 
       // Map reading indices → nugget ids; drop any tension referencing an
-      // out-of-range or identical pair (schema violations despite forced tools).
+      // out-of-range or identical pair.
       const rows: NewInsightRow[] = tensions
         .map(t => {
           const a = distilled.readings[t.readingA - 1]
@@ -297,10 +307,17 @@ export function generateTensions(conceptId: string): Promise<GenResult> {
         })
         .filter((r): r is NewInsightRow => r !== null)
 
-      return { ok: true, rows, inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens }
+      return {
+        ok: true,
+        rows,
+        inputTokens: llmRes.usage.inputTokens,
+        outputTokens: llmRes.usage.outputTokens,
+        model: llmRes.model,
+        aiUsage: llmRes.aiUsage,
+      }
     } catch (error) {
       console.error('[insights] tension generation failed:', error)
-      return { ok: false, error: describeAiError(error) }
+      return { ok: false, error: error instanceof Error ? error.message : 'KI-Anfrage fehlgeschlagen.' }
     }
   })
 }
@@ -335,54 +352,45 @@ interface QuestionOutput {
  * and the whole cache/sweep/token backbone with the tension engine; only the
  * prompt, tool schema and index→nuggetId mapping differ.
  */
-export function generateQuestions(conceptId: string): Promise<GenResult> {
+export function generateQuestions(conceptId: string, provider?: LlmProviderChoice): Promise<GenResult> {
   return generateForConcept(conceptId, 'question', 1, async distilled => {
     try {
-      const response = await anthropic.messages.create({
-        model: CLAUDE_MODEL,
-        max_tokens: 2048,
+      const llmRes = await generateStructuredLlmReply<QuestionOutput>({
         system: QUESTION_SYSTEM_PROMPT,
-        output_config: {
-          format: {
-            type: 'json_schema',
-            schema: {
-              type: 'object',
-              properties: {
-                questions: {
-                  type: 'array',
-                  description: 'Distinct open questions (at most two). Empty array if the material raises no genuine open question.',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      title: { type: 'string', description: 'The open question itself, one pointed sentence, language of the notes' },
-                      body: { type: 'string', description: '2–4 sentences: why it is open, what in the material it hangs on and where it leads. Markdown allowed.' },
-                      readings: {
-                        type: 'array',
-                        description: 'Numbers of the 1–2 readings the question arises from; empty if not clearly tied to specific readings.',
-                        items: { type: 'integer' },
-                      },
-                    },
-                    required: ['title', 'body'],
-                    additionalProperties: false,
+        userMessage: buildUserMessage(distilled),
+        schemaName: 'save_questions',
+        schema: {
+          type: 'object',
+          properties: {
+            questions: {
+              type: 'array',
+              description: 'Distinct open questions (at most two). Empty array if the material raises no genuine open question.',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', description: 'The open question itself, one pointed sentence, language of the notes' },
+                  body: { type: 'string', description: '2–4 sentences: why it is open, what in the material it hangs on and where it leads. Markdown allowed.' },
+                  readings: {
+                    type: 'array',
+                    description: 'Numbers of the 1–2 readings the question arises from; empty if not clearly tied to specific readings.',
+                    items: { type: 'integer' },
                   },
                 },
+                required: ['title', 'body'],
+                additionalProperties: false,
               },
-              required: ['questions'],
-              additionalProperties: false,
             },
           },
+          required: ['questions'],
+          additionalProperties: false,
         },
-        messages: [{ role: 'user', content: buildUserMessage(distilled) }],
+        maxTokens: 2048,
+        provider,
+        anthropicModel: CLAUDE_MODEL,
+        operation: 'Insights (Offene Frage)',
       })
 
-      if (response.stop_reason === 'max_tokens') {
-        return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
-      }
-      const out = parseStructuredOutput<QuestionOutput>(response)
-      if (!out) {
-        return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
-      }
-      const questions = Array.isArray(out.questions) ? out.questions : []
+      const questions = Array.isArray(llmRes.data.questions) ? llmRes.data.questions : []
 
       // Map the cited reading indices → nugget ids (deduped, out-of-range dropped)
       // so the card can offer jump chips; a question without clear refs shows none.
@@ -400,10 +408,17 @@ export function generateQuestions(conceptId: string): Promise<GenResult> {
         })
         .filter((r): r is NewInsightRow => r !== null)
 
-      return { ok: true, rows, inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens }
+      return {
+        ok: true,
+        rows,
+        inputTokens: llmRes.usage.inputTokens,
+        outputTokens: llmRes.usage.outputTokens,
+        model: llmRes.model,
+        aiUsage: llmRes.aiUsage,
+      }
     } catch (error) {
       console.error('[insights] question generation failed:', error)
-      return { ok: false, error: describeAiError(error) }
+      return { ok: false, error: error instanceof Error ? error.message : 'KI-Anfrage fehlgeschlagen.' }
     }
   })
 }
@@ -522,9 +537,9 @@ interface BridgeOutput {
  * cache/sweep/token backbone via `cacheOrGenerate`; only the distillation, hash and
  * prompt differ from the reading-based engines.
  */
-export async function generateBridges(conceptId: string): Promise<GenResult> {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return { ok: false, error: 'KI nicht konfiguriert (kein API-Key hinterlegt).' }
+export async function generateBridges(conceptId: string, provider?: LlmProviderChoice): Promise<GenResult> {
+  if (!hasAnyLlmConfigured()) {
+    return { ok: false, error: 'KI nicht konfiguriert (kein Anbieter hinterlegt).' }
   }
 
   const distilled = await distillBridge(conceptId)
@@ -541,47 +556,38 @@ export async function generateBridges(conceptId: string): Promise<GenResult> {
       const userMessage =
         `Ausgangs-Konzept: ${distilled.term}\nDefinition: ${distilled.description}\n\nVerwandte Konzepte:\n${neighbourList}`
 
-      const response = await anthropic.messages.create({
-        model: CLAUDE_MODEL,
-        max_tokens: 2048,
+      const llmRes = await generateStructuredLlmReply<BridgeOutput>({
         system: BRIDGE_SYSTEM_PROMPT,
-        output_config: {
-          format: {
-            type: 'json_schema',
-            schema: {
-              type: 'object',
-              properties: {
-                bridges: {
-                  type: 'array',
-                  description: 'Distinct genuine bridges (at most two). Empty array if none.',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      neighbour: { type: 'integer', description: 'Number of the related concept this bridge connects to' },
-                      title: { type: 'string', description: 'The bridge as one pointed line (thesis or question), language of the definitions' },
-                      body: { type: 'string', description: '2–4 sentences: what the bridge is and which missing note would close it. Markdown allowed.' },
-                    },
-                    required: ['neighbour', 'title', 'body'],
-                    additionalProperties: false,
-                  },
+        userMessage,
+        schemaName: 'save_bridges',
+        schema: {
+          type: 'object',
+          properties: {
+            bridges: {
+              type: 'array',
+              description: 'Distinct genuine bridges (at most two). Empty array if none.',
+              items: {
+                type: 'object',
+                properties: {
+                  neighbour: { type: 'integer', description: 'Number of the related concept this bridge connects to' },
+                  title: { type: 'string', description: 'The bridge as one pointed line (thesis or question), language of the definitions' },
+                  body: { type: 'string', description: '2–4 sentences: what the bridge is and which missing note would close it. Markdown allowed.' },
                 },
+                required: ['neighbour', 'title', 'body'],
+                additionalProperties: false,
               },
-              required: ['bridges'],
-              additionalProperties: false,
             },
           },
+          required: ['bridges'],
+          additionalProperties: false,
         },
-        messages: [{ role: 'user', content: userMessage }],
+        maxTokens: 2048,
+        provider,
+        anthropicModel: CLAUDE_MODEL,
+        operation: 'Insights (Brücke)',
       })
 
-      if (response.stop_reason === 'max_tokens') {
-        return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
-      }
-      const out = parseStructuredOutput<BridgeOutput>(response)
-      if (!out) {
-        return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
-      }
-      const bridges = Array.isArray(out.bridges) ? out.bridges : []
+      const bridges = Array.isArray(llmRes.data.bridges) ? llmRes.data.bridges : []
 
       // Map the cited neighbour index → concept id; drop out-of-range refs.
       const rows: NewInsightRow[] = bridges
@@ -597,10 +603,17 @@ export async function generateBridges(conceptId: string): Promise<GenResult> {
         })
         .filter((r): r is NewInsightRow => r !== null)
 
-      return { ok: true, rows, inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens }
+      return {
+        ok: true,
+        rows,
+        inputTokens: llmRes.usage.inputTokens,
+        outputTokens: llmRes.usage.outputTokens,
+        model: llmRes.model,
+        aiUsage: llmRes.aiUsage,
+      }
     } catch (error) {
       console.error('[insights] bridge generation failed:', error)
-      return { ok: false, error: describeAiError(error) }
+      return { ok: false, error: error instanceof Error ? error.message : 'KI-Anfrage fehlgeschlagen.' }
     }
   })
 }
@@ -663,6 +676,7 @@ interface ThemeOutput {
 async function synthesizeTheme(
   community: ConceptCommunity,
   descriptions: Map<string, string>,
+  provider?: LlmProviderChoice,
 ): Promise<Synthesis> {
   try {
     const memberList = community.members
@@ -670,46 +684,37 @@ async function synthesizeTheme(
       .join('\n')
     const userMessage = `Konzept-Cluster (${community.members.length} verwandte Konzepte):\n${memberList}`
 
-    const response = await anthropic.messages.create({
-      model: CLAUDE_MODEL,
-      max_tokens: 2048,
+    const llmRes = await generateStructuredLlmReply<ThemeOutput>({
       system: THEME_SYSTEM_PROMPT,
-      output_config: {
-        format: {
-          type: 'json_schema',
-          schema: {
-            type: 'object',
-            properties: {
-              themes: {
-                type: 'array',
-                description: 'At most one theme. Empty array if the cluster is just a grab-bag.',
-                items: {
-                  type: 'object',
-                  properties: {
-                    title: { type: 'string', description: 'The theme name: a concise label of the common thread (not a full sentence), language of the definitions' },
-                    body: { type: 'string', description: '2–4 sentences: the implicit thesis — what the material says about this theme as a whole. Markdown allowed.' },
-                  },
-                  required: ['title', 'body'],
-                  additionalProperties: false,
-                },
+      userMessage,
+      schemaName: 'save_themes',
+      schema: {
+        type: 'object',
+        properties: {
+          themes: {
+            type: 'array',
+            description: 'At most one theme. Empty array if the cluster is just a grab-bag.',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'The theme name: a concise label of the common thread (not a full sentence), language of the definitions' },
+                body: { type: 'string', description: '2–4 sentences: the implicit thesis — what the material says about this theme as a whole. Markdown allowed.' },
               },
+              required: ['title', 'body'],
+              additionalProperties: false,
             },
-            required: ['themes'],
-            additionalProperties: false,
           },
         },
+        required: ['themes'],
+        additionalProperties: false,
       },
-      messages: [{ role: 'user', content: userMessage }],
+      maxTokens: 2048,
+      provider,
+      anthropicModel: CLAUDE_MODEL,
+      operation: 'Insights (Themen)',
     })
 
-    if (response.stop_reason === 'max_tokens') {
-      return { ok: false, error: 'KI-Antwort wurde abgeschnitten (max_tokens erreicht) — bitte erneut versuchen.' }
-    }
-    const out = parseStructuredOutput<ThemeOutput>(response)
-    if (!out) {
-      return { ok: false, error: 'KI-Anfrage fehlgeschlagen (unerwartete Antwort).' }
-    }
-    const themes = Array.isArray(out.themes) ? out.themes.slice(0, 1) : []
+    const themes = Array.isArray(llmRes.data.themes) ? llmRes.data.themes.slice(0, 1) : []
 
     // Non-lead members become concept jump chips; the lead is the anchor concept.
     const refConceptIds = community.members
@@ -723,25 +728,23 @@ async function synthesizeTheme(
         refs: { conceptIds: refConceptIds, nuggetIds: [] as string[] },
       }))
 
-    return { ok: true, rows, inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens }
+    return {
+      ok: true,
+      rows,
+      inputTokens: llmRes.usage.inputTokens,
+      outputTokens: llmRes.usage.outputTokens,
+      model: llmRes.model,
+      aiUsage: llmRes.aiUsage,
+    }
   } catch (error) {
     console.error('[insights] theme generation failed:', error)
-    return { ok: false, error: describeAiError(error) }
+    return { ok: false, error: error instanceof Error ? error.message : 'KI-Anfrage fehlgeschlagen.' }
   }
 }
 
-/**
- * Generate (or return cached) theme insights across the WHOLE concept graph.
- * Partitions the graph into communities, then per community: cache hit on the
- * member-set inputHash returns the surviving row with zero tokens; a miss runs one
- * save_themes call. Finally sweeps every non-dismissed theme whose community no
- * longer exists (dismissed themes are preserved). Global by design — takes no
- * conceptId; a theme surfaces on its lead concept's panel because
- * `GET /api/insights?conceptId` already filters by anchorConceptId.
- */
-export async function generateThemes(): Promise<GenResult> {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return { ok: false, error: 'KI nicht konfiguriert (kein API-Key hinterlegt).' }
+export async function generateThemes(provider?: LlmProviderChoice): Promise<GenResult> {
+  if (!hasAnyLlmConfigured()) {
+    return { ok: false, error: 'KI nicht konfiguriert (kein Anbieter hinterlegt).' }
   }
 
   const graph = await KnowledgeGraph.load()
@@ -761,6 +764,10 @@ export async function generateThemes(): Promise<GenResult> {
   const withHash = communities.map(c => ({ community: c, inputHash: hashThemeInput(c, descriptions) }))
 
   const insights: Insight[] = []
+  let totalIn = 0
+  let totalOut = 0
+  let lastUsage: AiUsageSummary | null = null
+
   for (const { community, inputHash } of withHash) {
     const cached = await prisma.insight.findMany({
       where: { kind: 'theme', inputHash },
@@ -771,8 +778,12 @@ export async function generateThemes(): Promise<GenResult> {
       continue
     }
 
-    const synth = await synthesizeTheme(community, descriptions)
+    const synth = await synthesizeTheme(community, descriptions, provider)
     if (!synth.ok) return { ok: false, error: synth.error }
+    totalIn += synth.inputTokens
+    totalOut += synth.outputTokens
+    lastUsage = synth.aiUsage
+
     for (let i = 0; i < synth.rows.length; i++) {
       const r = synth.rows[i]
       const created = await prisma.insight.create({
@@ -784,7 +795,7 @@ export async function generateThemes(): Promise<GenResult> {
           anchorConceptId: community.lead.conceptId,
           refs: JSON.stringify(r.refs),
           inputHash,
-          model: CLAUDE_MODEL,
+          model: synth.model,
           inputTokens: i === 0 ? synth.inputTokens : 0,
           outputTokens: i === 0 ? synth.outputTokens : 0,
         },
@@ -799,7 +810,26 @@ export async function generateThemes(): Promise<GenResult> {
     where: { kind: 'theme', status: { not: 'dismissed' }, inputHash: { notIn: withHash.map(w => w.inputHash) } },
   })
 
-  return { ok: true, insights }
+  const aiUsage = lastUsage
+    ? buildAiUsageSummary({
+        operation: 'Insights (Themen)',
+        provider: lastUsage.provider,
+        providerLabel: lastUsage.providerLabel,
+        model: lastUsage.model,
+        inputTokens: totalIn,
+        outputTokens: totalOut,
+      })
+    : buildAiUsageSummary({
+        operation: 'Insights (Themen)',
+        provider: 'anthropic',
+        providerLabel: 'Cache',
+        model: CLAUDE_MODEL,
+        inputTokens: 0,
+        outputTokens: 0,
+        cached: true,
+      })
+
+  return { ok: true, insights, aiUsage }
 }
 
 const LOCATE_SYSTEM_PROMPT = `Du erhältst den Volltext eines Nuggets (einer Notiz) und die Beschreibung eines Denkanstoßes (einer gedanklichen Spannung), der sich auf dieses Nugget bezieht. Finde die EINE Textstelle im Nugget, auf die sich der Denkanstoß am direktesten bezieht.
@@ -826,9 +856,10 @@ Findest du keine passende Stelle, gib ein leeres Zitat zurück.`
 export async function locateInsightPassage(
   insightId: string,
   nuggetId: string,
-): Promise<{ ok: true; anchor: AnchorToken | null } | { ok: false; error: string }> {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return { ok: false, error: 'KI nicht konfiguriert (kein API-Key hinterlegt).' }
+  provider?: LlmProviderChoice,
+): Promise<{ ok: true; anchor: AnchorToken | null; aiUsage?: AiUsageSummary } | { ok: false; error: string }> {
+  if (!hasAnyLlmConfigured()) {
+    return { ok: false, error: 'KI nicht konfiguriert (kein Anbieter hinterlegt).' }
   }
 
   const insight = await prisma.insight.findUnique({ where: { id: insightId } })
@@ -863,44 +894,42 @@ export async function locateInsightPassage(
     `\n\nNugget-Text:\n${nugget.contentPlain}`
 
   try {
-    const response = await anthropic.messages.create({
-      model: CLAUDE_MODEL,
-      max_tokens: 512,
+    const llmRes = await generateStructuredLlmReply<{ quote?: unknown }>({
       system: LOCATE_SYSTEM_PROMPT,
-      output_config: {
-        format: {
-          type: 'json_schema',
-          schema: {
-            type: 'object',
-            properties: {
-              quote: { type: 'string', description: 'Verbatim, character-exact substring of the nugget text (1–2 sentences); empty string if no passage fits.' },
-            },
-            required: ['quote'],
-            additionalProperties: false,
-          },
+      userMessage,
+      schemaName: 'locate_passage',
+      schema: {
+        type: 'object',
+        properties: {
+          quote: { type: 'string', description: 'Verbatim, character-exact substring of the nugget text (1–2 sentences); empty string if no passage fits.' },
         },
+        required: ['quote'],
+        additionalProperties: false,
       },
-      messages: [{ role: 'user', content: userMessage }],
+      maxTokens: 512,
+      provider,
+      anthropicModel: CLAUDE_MODEL,
+      operation: 'Textstelle lokalisieren',
     })
 
-    // Locating spends budget too — book it on the nugget, like concept extraction.
-    await prisma.nugget.update({
-      where: { id: nuggetId },
-      data: {
-        aiInputTokens: { increment: response.usage.input_tokens },
-        aiOutputTokens: { increment: response.usage.output_tokens },
-      },
-    })
+    // Locating spends budget too — book paid cloud tokens on the nugget.
+    if (llmRes.provider !== 'local') {
+      await prisma.nugget.update({
+        where: { id: nuggetId },
+        data: {
+          aiInputTokens: { increment: llmRes.usage.inputTokens },
+          aiOutputTokens: { increment: llmRes.usage.outputTokens },
+        },
+      })
+    }
 
-    if (response.stop_reason === 'max_tokens') return { ok: true, anchor: null }
-    const out = parseStructuredOutput<{ quote?: unknown }>(response)
-    const quote = out?.quote
-    if (typeof quote !== 'string') return { ok: true, anchor: null }
+    const quote = llmRes.data?.quote
+    if (typeof quote !== 'string') return { ok: true, anchor: null, aiUsage: llmRes.aiUsage }
 
-    return { ok: true, anchor: buildAnchor(nugget.contentPlain, quote) }
+    return { ok: true, anchor: buildAnchor(nugget.contentPlain, quote), aiUsage: llmRes.aiUsage }
   } catch (error) {
     console.error('[insights] locate failed:', error)
-    return { ok: false, error: describeAiError(error) }
+    return { ok: false, error: error instanceof Error ? error.message : 'KI-Anfrage fehlgeschlagen.' }
   }
 }
 

@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { isOwner } from '@/lib/auth'
 import { parseMarkScheme } from '@/lib/marking'
 import { listMarkTemplates } from '@/lib/markTemplates'
-import { generateLlmReply, type LlmMessage } from '@/lib/llm'
+import { generateLlmReply, parseProviderChoice, type LlmMessage } from '@/lib/llm'
 import {
   buildDimensionReferenceBlock,
   parseMarkCoachResponse,
@@ -81,6 +81,7 @@ export async function POST(req: NextRequest) {
     question?: unknown
     previousAdviceSummary?: unknown
     history?: unknown
+    provider?: unknown
   }
   try {
     body = await req.json()
@@ -101,6 +102,7 @@ export async function POST(req: NextRequest) {
     typeof body.previousAdviceSummary === 'string'
       ? body.previousAdviceSummary.trim().slice(0, 3000)
       : ''
+  const provider = parseProviderChoice(body.provider)
 
   if (!nuggetId || !selectedText) {
     return NextResponse.json(
@@ -195,6 +197,8 @@ export async function POST(req: NextRequest) {
         messages: [...history, { role: 'user', content: question }],
         maxTokens: 2048,
         temperature: 0.35,
+        provider,
+        operation: 'Markier-Coach Nachfrage',
       })
       return NextResponse.json({
         mode: 'followup',
@@ -202,6 +206,7 @@ export async function POST(req: NextRequest) {
         provider: reply.provider,
         providerLabel: reply.providerLabel,
         model: reply.model,
+        aiUsage: reply.aiUsage,
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'KI-Anfrage fehlgeschlagen.'
@@ -218,6 +223,8 @@ export async function POST(req: NextRequest) {
       messages: [{ role: 'user', content: userPrompt }],
       maxTokens: 2400,
       temperature: 0.25,
+      provider,
+      operation: 'Markier-Coach',
     })
 
     const advice = parseMarkCoachResponse(reply.text, selectedText)
@@ -237,6 +244,7 @@ export async function POST(req: NextRequest) {
       provider: reply.provider,
       providerLabel: reply.providerLabel,
       model: reply.model,
+      aiUsage: reply.aiUsage,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'KI-Anfrage fehlgeschlagen.'

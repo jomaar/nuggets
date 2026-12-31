@@ -4,6 +4,7 @@ import { normalizeToHtml, htmlToMarkdown, htmlToPlain, fallbackTitle } from '@/l
 import { cleanElbHtml, shouldCleanElbBible } from '@/lib/elberfelder'
 import { parseMarkdownFrontmatter, sanitizeDossierMeta } from '@/lib/dossierMeta'
 import { extractAndLinkConcepts } from '@/lib/concepts'
+import { parseProviderChoice } from '@/lib/aiUsage'
 import { reindexNugget } from '@/lib/knowledgeUnits'
 import { invalidateOverlaysCache } from '@/lib/globalOverlays'
 
@@ -61,7 +62,9 @@ export async function POST(req: NextRequest) {
     content, contentMarkdown, contentHtml: contentHtmlInput,
     title, sourceUrl, sourceLabel, aiChatUrl, tags, domainId,
     reviseContent, aiHint, analyze, dossierMeta: dossierMetaInput,
+    provider: providerInput,
   } = body
+  const provider = parseProviderChoice(providerInput)
 
   // Canonical content is HTML. Accept HTML (Tiptap) or Markdown/plain (legacy/quick-add);
   // normalizeToHtml passes HTML through and renders Markdown (stripping YAML frontmatter).
@@ -130,6 +133,7 @@ export async function POST(req: NextRequest) {
         domainId: nugget.domainId,
         reviseContent: reviseContent !== false,
         aiHint: typeof aiHint === 'string' ? aiHint : undefined,
+        provider,
       })
 
   // Fire-and-forget: builds the Spinnennetz "Naheliegendes" index for this
@@ -149,6 +153,7 @@ export async function POST(req: NextRequest) {
       ...nugget,
       aiWarning: extraction.ok ? null : extraction.error,
       conceptWarning: extraction.ok && 'warning' in extraction ? (extraction.warning ?? null) : null,
+      aiUsage: extraction.ok && 'aiUsage' in extraction ? (extraction.aiUsage ?? null) : null,
     },
     { status: 201 }
   )

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { isOwner } from '@/lib/auth'
 import { extractAndLinkConcepts } from '@/lib/concepts'
+import { parseProviderChoice } from '@/lib/aiUsage'
 
 // POST /api/nuggets/:id/analyze — run the concept analysis on demand (owner-only).
 // Serves both the deferred "Sammelmodus" nugget (never analysed) and a later
@@ -17,11 +18,14 @@ import { extractAndLinkConcepts } from '@/lib/concepts'
 //   concepts this nugget used to link AND that ended up edgeless are removed.
 // - On failure the previous AI edges are restored, so a failed call never
 //   leaves the nugget with fewer concepts than before.
-export async function POST(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!(await isOwner())) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   const { id: nuggetId } = await params
+
+  const body = await req.json().catch(() => ({})) as { provider?: unknown }
+  const provider = parseProviderChoice(body?.provider)
 
   const nugget = await prisma.nugget.findUnique({
     where: { id: nuggetId },
@@ -40,6 +44,7 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ id: s
   const extraction = await extractAndLinkConcepts(nuggetId, text, {
     domainId: nugget.domainId,
     reviseContent: false,
+    provider,
   })
 
   if (!extraction.ok) {
@@ -52,5 +57,9 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ id: s
     await prisma.concept.deleteMany({ where: { id: { in: dropped }, nuggets: { none: {} } } })
   }
 
-  return NextResponse.json({ ok: true, warning: 'warning' in extraction ? (extraction.warning ?? null) : null })
+  return NextResponse.json({
+    ok: true,
+    warning: 'warning' in extraction ? (extraction.warning ?? null) : null,
+    aiUsage: 'aiUsage' in extraction ? (extraction.aiUsage ?? null) : null,
+  })
 }

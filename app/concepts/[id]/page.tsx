@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { Waypoints, Lightbulb, Zap, HelpCircle, Link2, Layers } from 'lucide-react'
 import DomainIcon from '@/components/DomainIcon'
 import InsightCard from '@/components/InsightCard'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { recordAiUsage } from '@/lib/aiTelemetry'
 import { useOwner } from '@/components/OwnerContext'
 
 interface Label {
@@ -74,6 +76,7 @@ export default function ConceptPage() {
   const [generatingKind, setGeneratingKind] = useState<'tension' | 'question' | 'bridge' | 'theme' | null>(null)
   const [insightError, setInsightError] = useState<string | null>(null)
   const [hasGenerated, setHasGenerated] = useState(false)
+  const [provider, setProvider] = useLlmProviderChoice()
 
   const load = useCallback(async () => {
     // Proximity is fetched alongside the detail; an empty result just hides the block.
@@ -104,10 +107,11 @@ export default function ConceptPage() {
       const res = await fetch('/api/insights/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, conceptId: id }),
+        body: JSON.stringify({ kind, conceptId: id, provider }),
       })
       const data = await res.json()
       if (!res.ok) { setInsightError(data.error ?? 'KI-Anfrage fehlgeschlagen.'); return }
+      if (data.aiUsage) recordAiUsage(data.aiUsage)
       setHasGenerated(true)
       await loadInsights()
     } catch {
@@ -115,7 +119,7 @@ export default function ConceptPage() {
     } finally {
       setGeneratingKind(null)
     }
-  }, [id, loadInsights])
+  }, [id, loadInsights, provider])
 
   /**
    * Apply an insight's keep/dismiss to the local list (dismiss removes it, keep
@@ -255,7 +259,14 @@ export default function ConceptPage() {
           Denkanstöße
         </p>
         {isOwner && (
-          <div className="flex flex-wrap gap-2 mb-4">
+          <div className="flex flex-col gap-2.5 mb-4">
+            <LlmProviderPicker
+              value={provider}
+              onChange={setProvider}
+              disabled={generatingKind !== null}
+              compact
+            />
+            <div className="flex flex-wrap gap-2">
             {/* Two independent engines — each re-run is idempotent (cache hit = free). */}
             <button
               onClick={() => generateInsights('tension')}
@@ -294,6 +305,7 @@ export default function ConceptPage() {
               <Layers size={13} />
               {generatingKind === 'theme' ? 'Denke nach…' : 'Themen'}
             </button>
+            </div>
           </div>
         )}
 

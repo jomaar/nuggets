@@ -2,6 +2,10 @@
 
 import { useState } from 'react'
 import { X, Sparkles } from 'lucide-react'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { AiUsageBadge } from '@/components/AiUsageToast'
+import { recordAiUsage } from '@/lib/aiTelemetry'
+import type { AiUsageSummary } from '@/lib/aiUsage'
 
 /**
  * Quick-action presets — each fills the prompt field with a ready instruction
@@ -33,8 +37,10 @@ interface AiReworkPopupProps {
  */
 export default function AiReworkPopup({ selectedText, onClose, onReplace }: AiReworkPopupProps) {
   const [prompt, setPrompt]   = useState('')
+  const [provider, setProvider] = useLlmProviderChoice()
   const [loading, setLoading] = useState(false)
   const [result, setResult]   = useState<string | null>(null)
+  const [usage, setUsage]     = useState<AiUsageSummary | null>(null)
   const [error, setError]     = useState<string | null>(null)
 
   /** Send the selection + instruction to the AI and show the returned text. */
@@ -45,11 +51,12 @@ export default function AiReworkPopup({ selectedText, onClose, onReplace }: AiRe
       const res = await fetch('/api/rework', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: selectedText, prompt }),
+        body: JSON.stringify({ text: selectedText, prompt, provider }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data?.error || 'Fehler')
       setResult(data.result as string)
+      setUsage(recordAiUsage(data.aiUsage, 'Passage überarbeiten'))
     } catch (e) {
       setError(e instanceof Error ? e.message : 'KI-Anfrage fehlgeschlagen')
     } finally {
@@ -99,6 +106,12 @@ export default function AiReworkPopup({ selectedText, onClose, onReplace }: AiRe
             </p>
           </div>
 
+          <LlmProviderPicker
+            value={provider}
+            onChange={setProvider}
+            disabled={loading}
+          />
+
           {/* Quick actions — fill the prompt field, still editable. */}
           <div className="flex flex-wrap gap-2">
             {PRESETS.map(p => (
@@ -131,9 +144,12 @@ export default function AiReworkPopup({ selectedText, onClose, onReplace }: AiRe
           {/* The reworked result, once it arrives. */}
           {result !== null && (
             <div>
-              <p className="text-xs tracking-widest uppercase mb-1.5" style={{ color: 'var(--muted)' }}>
-                Vorschlag
-              </p>
+              <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                <p className="text-xs tracking-widest uppercase" style={{ color: 'var(--muted)' }}>
+                  Vorschlag
+                </p>
+                <AiUsageBadge usage={usage} />
+              </div>
               <p className="text-sm px-3 py-2 max-h-48 overflow-y-auto whitespace-pre-wrap" style={{ ...boxStyle, color: 'var(--ink)' }}>
                 {result}
               </p>

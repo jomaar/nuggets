@@ -7,6 +7,10 @@ import {
   MessageSquarePlus, FilePlus2, BookmarkPlus, Trash2, RefreshCw, Wand2,
 } from 'lucide-react'
 import VoiceRecorderButton from '@/components/VoiceRecorderButton'
+import LlmProviderPicker, { useLlmProviderChoice } from '@/components/LlmProviderPicker'
+import { AiUsageBadge } from '@/components/AiUsageToast'
+import { recordAiUsage } from '@/lib/aiTelemetry'
+import type { AiUsageSummary } from '@/lib/aiUsage'
 import { commentMarkdownToHtml } from '@/lib/content'
 import type { BrainSource } from '@/lib/brainRag'
 import type { InboxItemView, InboxKind } from '@/lib/inbox'
@@ -17,6 +21,7 @@ interface ChatTurn {
   content: string
   providerLabel?: string
   model?: string
+  aiUsage?: AiUsageSummary | null
   semanticUsed?: boolean
   sources?: BrainSource[]
   questionText?: string
@@ -56,6 +61,7 @@ export default function BrainPage() {
   // Chat state
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [input, setInput] = useState('')
+  const [provider, setProvider] = useLlmProviderChoice()
   const [interimVoice, setInterimVoice] = useState('')
   const [voiceError, setVoiceError] = useState('')
   const [sending, setSending] = useState(false)
@@ -125,19 +131,21 @@ export default function BrainPage() {
       const res = await fetch('/api/brain/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q, history }),
+        body: JSON.stringify({ question: q, history, provider }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         setChatError(data.error || `Anfrage fehlgeschlagen (HTTP ${res.status}).`)
         return
       }
+      const recordedUsage = recordAiUsage(data.aiUsage, 'Frag dein Brain')
       const assistantTurn: ChatTurn = {
         id: `a-${++turnSeqRef.current}`,
         role: 'assistant',
         content: data.answer || '',
         providerLabel: data.providerLabel,
         model: data.model,
+        aiUsage: recordedUsage,
         semanticUsed: Boolean(data.semanticUsed),
         sources: Array.isArray(data.sources) ? data.sources : [],
         questionText: q,
@@ -490,11 +498,22 @@ export default function BrainPage() {
                       className="flex items-center justify-between gap-2 pt-2 flex-wrap"
                       style={{ borderTop: '1px solid var(--border)' }}
                     >
-                      <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
-                        {[turn.providerLabel, turn.model, turn.semanticUsed ? 'Semantisch' : null]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {turn.aiUsage ? (
+                          <AiUsageBadge usage={turn.aiUsage} />
+                        ) : (
+                          <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                            {[turn.providerLabel, turn.model, turn.semanticUsed ? 'Semantisch' : null]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        )}
+                        {turn.aiUsage && turn.semanticUsed && (
+                          <span className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                            · Semantisch
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {pinnableSource && (
                           turn.pinnedSourceIdx ? (
@@ -579,6 +598,13 @@ export default function BrainPage() {
             className="rounded-2xl p-3 flex flex-col gap-2"
             style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
           >
+            <LlmProviderPicker
+              value={provider}
+              onChange={setProvider}
+              disabled={sending}
+              compact
+              className="px-1"
+            />
             <textarea
               value={input}
               onChange={e => setInput(e.target.value)}
