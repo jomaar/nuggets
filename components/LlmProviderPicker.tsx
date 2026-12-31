@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Cpu, Download, Laptop, Loader2, RefreshCw, Sparkles, Wand2 } from 'lucide-react'
+import { Cpu, Download, Laptop, Loader2, PowerOff, RefreshCw, Sparkles, Wand2 } from 'lucide-react'
 import type { LlmProviderChoice } from '@/lib/aiUsage'
 import {
   getSavedLocalModel,
@@ -151,6 +151,7 @@ export default function LlmProviderPicker({
   const [localModel, setLocalModel] = useLlmLocalModel()
   const [refreshing, setRefreshing] = useState(false)
   const [loadingModel, setLoadingModel] = useState(false)
+  const [unloadingModel, setUnloadingModel] = useState(false)
   const [loadMessage, setLoadMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
   useEffect(() => {
@@ -213,6 +214,34 @@ export default function LlmProviderPicker({
     }
   }
 
+  const triggerUnloadModel = async () => {
+    if (!effectiveLocalModel || unloadingModel || loadingModel || disabled) return
+    setUnloadingModel(true)
+    setLoadMessage(null)
+    try {
+      const res = await fetch('/api/llm/local/unload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: effectiveLocalModel }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setLoadMessage({ kind: 'err', text: data.error || `Entladen fehlgeschlagen (HTTP ${res.status}).` })
+        return
+      }
+      const fresh = await fetchLlmStatusCached(true)
+      if (fresh) setStatus(fresh)
+      setLoadMessage({
+        kind: 'ok',
+        text: data.alreadyUnloaded ? 'Modell war bereits entladen.' : 'Modell aus dem Mac-RAM entladen.',
+      })
+    } catch {
+      setLoadMessage({ kind: 'err', text: 'Netzwerkfehler beim Entladen des Modells.' })
+    } finally {
+      setUnloadingModel(false)
+    }
+  }
+
   const dotColor = (id: LlmProviderChoice): string | null => {
     if (!status || id === 'auto') return null
     if (id === 'local') {
@@ -229,9 +258,9 @@ export default function LlmProviderPicker({
     if (value === 'local') {
       if (status.local.reachable) {
         if (selectedLocalInfo?.state === 'not-loaded') {
-          return 'Wird beim Start automatisch über Tailscale in LM Studio geladen · $0.00'
+          return 'Wird beim Start per JIT geladen (Auto-Evict + 5-Min.-TTL) · $0.00'
         }
-        return `Mac über Tailscale aktiv (${effectiveLocalModel || 'LM Studio'}) · $0.00`
+        return `Mac über Tailscale aktiv (${effectiveLocalModel || 'LM Studio'}) · Auto-Evict / 5-Min.-TTL · $0.00`
       }
       if (status.local.error && status.local.configured) {
         return `LM Studio (Mac): ${status.local.error}`
@@ -345,17 +374,34 @@ export default function LlmProviderPicker({
             <button
               type="button"
               onClick={() => void triggerLoadModel()}
-              disabled={disabled || loadingModel}
+              disabled={disabled || loadingModel || unloadingModel}
               className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg whitespace-nowrap disabled:opacity-50"
               style={{
                 background: 'var(--accent-tint)',
                 color: 'var(--accent)',
                 border: '1px solid var(--accent)',
               }}
-              title="Modell jetzt über Tailscale in LM Studio auf dem Mac laden"
+              title="Modell jetzt manuell über Tailscale in LM Studio laden (ohne Vorladen nutzt Nuggets automatisch JIT + 5-Min.-TTL)"
             >
               {loadingModel ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
               <span>{loadingModel ? 'Lädt…' : 'Laden'}</span>
+            </button>
+          )}
+          {selectedLocalInfo?.state === 'loaded' && (
+            <button
+              type="button"
+              onClick={() => void triggerUnloadModel()}
+              disabled={disabled || loadingModel || unloadingModel}
+              className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg whitespace-nowrap disabled:opacity-50"
+              style={{
+                background: 'var(--surface)',
+                color: 'var(--muted)',
+                border: '1px solid var(--border)',
+              }}
+              title="Modell jetzt aus dem RAM des Macs entladen"
+            >
+              {unloadingModel ? <Loader2 size={11} className="animate-spin" /> : <PowerOff size={11} />}
+              <span>{unloadingModel ? 'Entlädt…' : 'Entladen'}</span>
             </button>
           )}
           <button

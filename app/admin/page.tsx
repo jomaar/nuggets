@@ -28,7 +28,36 @@ export default function AdminPage() {
   const [checkingAi, setCheckingAi]         = useState(false)
   const [llmStatus, setLlmStatus]           = useState<LlmStatusReport | null>(null)
   const [loadingLocalId, setLoadingLocalId] = useState<string | null>(null)
+  const [unloadingLocalId, setUnloadingLocalId] = useState<string | null>(null)
   const [localLoadMsg, setLocalLoadMsg]     = useState<string | null>(null)
+
+  const unloadModelOnMac = async (modelId: string) => {
+    if (loadingLocalId || unloadingLocalId) return
+    setUnloadingLocalId(modelId)
+    setLocalLoadMsg(null)
+    try {
+      const res = await fetch('/api/llm/local/unload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setLocalLoadMsg(data.error || `Entladen fehlgeschlagen (HTTP ${res.status}).`)
+        return
+      }
+      setLocalLoadMsg(
+        data.alreadyUnloaded
+          ? `${modelId} war bereits entladen.`
+          : `${modelId} aus dem Mac-RAM entladen.`,
+      )
+      await checkAiHealth()
+    } catch {
+      setLocalLoadMsg('Netzwerkfehler beim Entladen des Modells.')
+    } finally {
+      setUnloadingLocalId(null)
+    }
+  }
 
   const loadModelOnMac = async (modelId: string) => {
     if (loadingLocalId) return
@@ -270,13 +299,24 @@ export default function AdminPage() {
                         {m.id}
                       </span>
                       {m.state === 'loaded' ? (
-                        <span className="text-[11px] flex-shrink-0" style={{ color: 'var(--accent)' }}>
-                          geladen
-                        </span>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          <span className="text-[11px]" style={{ color: 'var(--accent)' }}>
+                            geladen
+                          </span>
+                          <button
+                            type="button"
+                            disabled={loadingLocalId !== null || unloadingLocalId !== null}
+                            onClick={() => void unloadModelOnMac(m.id)}
+                            className="text-[11px] px-2 py-0.5 rounded-md disabled:opacity-50"
+                            style={{ color: 'var(--muted)', border: '1px solid var(--border)', background: 'var(--surface)' }}
+                          >
+                            {unloadingLocalId === m.id ? 'Entlädt…' : 'Entladen'}
+                          </button>
+                        </div>
                       ) : (
                         <button
                           type="button"
-                          disabled={loadingLocalId !== null}
+                          disabled={loadingLocalId !== null || unloadingLocalId !== null}
                           onClick={() => void loadModelOnMac(m.id)}
                           className="text-[11px] px-2 py-0.5 rounded-md flex-shrink-0 disabled:opacity-50"
                           style={{ color: 'var(--accent)', border: '1px solid var(--accent)', background: 'var(--surface)' }}
