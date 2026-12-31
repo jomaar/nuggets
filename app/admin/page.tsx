@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
-import { ChevronRight, Wrench, Sparkles } from 'lucide-react'
+import { ChevronRight, CopyCheck, Wrench, Sparkles } from 'lucide-react'
 import DomainIcon from '@/components/DomainIcon'
 import AdminTaxonomyPanel from '@/components/AdminTaxonomyPanel'
 import type { LlmStatusReport } from '@/lib/llm'
@@ -189,6 +189,20 @@ export default function AdminPage() {
           <span className="flex items-center gap-2.5 text-sm" style={{ color: 'var(--ink)' }}>
             <Wrench size={16} style={{ color: 'var(--muted)' }} />
             Werkzeuge <span style={{ color: 'var(--muted)' }}>(PDF → Markdown)</span>
+          </span>
+          <ChevronRight size={16} style={{ color: 'var(--muted)' }} />
+        </Link>
+
+        {/* Duplicate detection & lossless LLM merge workbench */}
+        <Link
+          href="/admin/duplicates"
+          className="p-4 rounded-2xl flex items-center justify-between gap-3"
+          style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+        >
+          <span className="flex items-center gap-2.5 text-sm" style={{ color: 'var(--ink)' }}>
+            <CopyCheck size={16} style={{ color: 'var(--accent)' }} />
+            Duplikate &amp; Zusammenführen{' '}
+            <span style={{ color: 'var(--muted)' }}>(Ähnliche Nuggets vergleichen &amp; mergen)</span>
           </span>
           <ChevronRight size={16} style={{ color: 'var(--muted)' }} />
         </Link>
