@@ -50,3 +50,33 @@ export default function SpeechPlayer({ status, error, toggle, stop }: SpeechCont
     </div>
   )
 }
+
+/**
+ * Floating bottom-center pause/resume toggle shown only while read-aloud is
+ * active (`playing` or `paused`). Centered horizontally between the bottom-left
+ * KnowledgeCompass button and the bottom-right ScrollJumpButton, aligned on the
+ * same baseline above BottomNav.
+ */
+export function FloatingSpeechToggle({ status, toggle }: Pick<SpeechControls, 'status' | 'toggle'>) {
+  if (status !== 'playing' && status !== 'paused') return null
+  const playing = status === 'playing'
+
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-label={playing ? 'Vorlesen pausieren' : 'Vorlesen fortsetzen'}
+      title={playing ? 'Vorlesen pausieren' : 'Vorlesen fortsetzen'}
+      className="no-print fixed left-1/2 -translate-x-1/2 z-40 flex items-center justify-center w-10 h-10 rounded-full transition-all active:scale-95"
+      style={{
+        bottom: 'calc(68px + env(safe-area-inset-bottom))',
+        background: playing ? 'var(--accent)' : 'var(--surface)',
+        color: playing ? 'white' : 'var(--accent)',
+        border: '1px solid var(--accent)',
+        boxShadow: '0 3px 12px rgba(0,0,0,0.16)',
+      }}
+    >
+      {playing ? <Pause size={18} /> : <Play size={18} className="translate-x-[1px]" />}
+    </button>
+  )
+}

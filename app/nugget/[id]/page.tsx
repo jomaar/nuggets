@@ -14,6 +14,7 @@ import NuggetInfoSheet, { type InfoNuggetConceptEntry } from '@/components/Nugge
 import NuggetGlossaryModal from '@/components/NuggetGlossaryModal'
 import NuggetMarksSheet, { type DocumentMarkEntry } from '@/components/NuggetMarksSheet'
 import { useSpeech } from '@/components/useSpeech'
+import { FloatingSpeechToggle } from '@/components/SpeechPlayer'
 import { useSelectionRange } from '@/components/useSelectionRange'
 import { useNearbySourceHighlight } from '@/components/useNearbySourceHighlight'
 import DomainIcon from '@/components/DomainIcon'
@@ -2730,6 +2731,10 @@ export default function NuggetDetailPage() {
         onClose={() => setGlossaryModalOpen(false)}
         entries={glossaryEntries}
       />
+
+      {/* Floating bottom-center pause/resume toggle while Vorlesen is active,
+          centered between KnowledgeCompass (bottom-left) and ScrollJumpButton (bottom-right). */}
+      <FloatingSpeechToggle status={speech.status} toggle={speech.toggle} />
 
       {/* Floating jump-to-end / jump-back button (keyed like the reader so a
           same-segment hop to another nugget resets any pending return jump). */}
