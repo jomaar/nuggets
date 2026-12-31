@@ -1,14 +1,21 @@
 'use client'
 
 import { useState, useEffect, useRef, useCallback, type RefObject } from 'react'
-import { stripOriginalLanguageQuotes, type SpeechSegment } from '@/lib/speechText'
+import { locateSpeechOffset, stripOriginalLanguageQuotes, type SpeechSegment } from '@/lib/speechText'
 
 const LANG_TAG: Record<SpeechSegment['lang'], string> = { de: 'de-DE', en: 'en-US', la: 'la' }
 
-/** How much text to sample at the reading position to locate it in the spoken text. */
-const PROBE_LEN = 140
-/** Below this many usable characters a probe is too ambiguous to match on. */
-const MIN_PROBE_LEN = 24
+/** How much visible text to sample from the first visible line to locate it in the spoken text. */
+const PROBE_LEN = 320
+
+const BLOCK_TAGS = new Set([
+  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIV', 'DL', 'DT',
+  'FIGCAPTION', 'FIGURE', 'FOOTER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER',
+  'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TBODY', 'TD',
+  'TFOOT', 'TH', 'THEAD', 'TR', 'UL',
+])
+
+const SKIPPED_TAGS = new Set(['SVG', 'STYLE', 'SCRIPT', 'NOSCRIPT'])
 
 export type SpeechStatus = 'idle' | 'loading' | 'playing' | 'paused'
 
@@ -19,25 +26,222 @@ export interface SpeechControls {
   stop: () => void
 }
 
-/** Collapse whitespace, keeping a map from each kept char back to its source index. */
-function normalizeWithMap(text: string): { norm: string; map: number[] } {
-  let norm = ''
-  const map: number[] = []
-  let lastWasSpace = false
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (/\s/.test(ch)) {
-      if (lastWasSpace || norm.length === 0) continue
-      norm += ' '
-      map.push(i)
-      lastWasSpace = true
-    } else {
-      norm += ch
-      map.push(i)
-      lastWasSpace = false
+/** Excludes rendered Mermaid SVG internals and hidden chrome from prose traversal. */
+function isSkippedTextNode(node: Text, root: HTMLElement): boolean {
+  for (let el = node.parentElement; el && el !== root; el = el.parentElement) {
+    if (SKIPPED_TAGS.has(el.tagName)) return true
+    if (el.classList.contains('mermaid-diagram')) return true
+    if (el.getAttribute('aria-hidden') === 'true') return true
+  }
+  return false
+}
+
+function nearestBlock(node: Node, root: HTMLElement): Node {
+  for (let el = node.parentNode; el && el !== root; el = el.parentNode) {
+    if (el.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((el as Element).tagName)) return el
+  }
+  return root
+}
+
+/** Non-whitespace token vertical bounds for a slice of a single text node. */
+function tokenRect(range: Range, node: Text, start: number, end: number): DOMRect | null {
+  range.setStart(node, start)
+  range.setEnd(node, end)
+  const rects = range.getClientRects()
+  for (let i = 0; i < rects.length; i++) {
+    if (rects[i].height > 0) return rects[i]
+  }
+  return null
+}
+
+interface TextToken {
+  start: number
+  end: number
+}
+
+function tokenizeTextNode(value: string): TextToken[] {
+  const tokens: TextToken[] = []
+  const re = /\S+/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(value)) !== null) {
+    tokens.push({ start: m.index, end: m.index + m[0].length })
+  }
+  return tokens
+}
+
+/**
+ * Finds the start offset of the first word in `node` that meets `predicate`
+ * (monotonically non-decreasing with document order, e.g. line midpoint >= topY).
+ * Binary search keeps even a giant single-`<p>` Bible book to ~15 rect reads.
+ */
+function findFirstTokenOffset(
+  range: Range,
+  node: Text,
+  tokens: TextToken[],
+  predicate: (rect: DOMRect) => boolean,
+): number | null {
+  if (tokens.length === 0) return null
+
+  const firstRect = tokenRect(range, node, tokens[0].start, tokens[0].end)
+  if (firstRect && predicate(firstRect)) return tokens[0].start
+
+  const lastRect = tokenRect(range, node, tokens[tokens.length - 1].start, tokens[tokens.length - 1].end)
+  if (!lastRect || !predicate(lastRect)) return null
+
+  let lo = 0
+  let hi = tokens.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    const rect = tokenRect(range, node, tokens[mid].start, tokens[mid].end)
+    if (rect && predicate(rect)) hi = mid
+    else lo = mid + 1
+  }
+  return tokens[lo].start
+}
+
+interface VisibleSample {
+  probe: string
+  domRatio: number
+}
+
+/**
+ * Samples the nugget prose starting at the first line visibly below `topY`
+ * using pure DOM Range geometry (`getBoundingClientRect` / `getClientRects`).
+ *
+ * Deliberately does NOT use `caretPositionFromPoint` / `caretRangeFromPoint`:
+ * the "Vorlesen" button lives inside the native modal `<dialog>` settings sheet
+ * (`NuggetSettingsSheet`, opened via `showModal()`), which sits in the top
+ * layer over the entire viewport and makes the document `inert` — hit-testing
+ * APIs always hit the dialog instead of `contentRef` and returned offset 0.
+ * Range geometry is unaffected by top-layer dialogs or overlays.
+ */
+function sampleFromFirstVisibleLine(root: HTMLElement, topY: number): VisibleSample | null {
+  const rootRect = root.getBoundingClientRect()
+  if (rootRect.top >= topY) return null // reading area starts at/below topY — start at 0
+  if (rootRect.bottom <= topY) return null // entire nugget scrolled above topY
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const nodes: Text[] = []
+  let n: Node | null
+  while ((n = walker.nextNode())) {
+    const t = n as Text
+    if (!isSkippedTextNode(t, root)) nodes.push(t)
+  }
+  if (nodes.length === 0) return null
+
+  const range = document.createRange()
+  let hitIdx = -1
+  let hitOffset = 0
+  let fallbackIdx = -1
+  let fallbackOffset = 0
+
+  for (let i = 0; i < nodes.length; i++) {
+    const t = nodes[i]
+    const value = t.nodeValue ?? ''
+    if (!value.trim()) continue
+
+    range.selectNodeContents(t)
+    const rect = range.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) continue
+    if (rect.bottom <= topY) continue
+
+    const tokens = tokenizeTextNode(value)
+    if (tokens.length === 0) continue
+
+    // Primary criterion: at least half of the line's height is below the sticky bar
+    // (avoids starting on a 2 px sliver of the scrolled-past line peeking out).
+    if (rect.top >= topY) {
+      hitIdx = i
+      hitOffset = tokens[0].start
+      break
+    }
+
+    const visibleOffset = findFirstTokenOffset(range, t, tokens, r => (r.top + r.bottom) / 2 >= topY)
+    if (visibleOffset !== null) {
+      hitIdx = i
+      hitOffset = visibleOffset
+      break
+    }
+
+    // Remember the first partially-visible token as fallback (e.g. very bottom of nugget).
+    if (fallbackIdx === -1) {
+      const partialOffset = findFirstTokenOffset(range, t, tokens, r => r.bottom > topY)
+      if (partialOffset !== null) {
+        fallbackIdx = i
+        fallbackOffset = partialOffset
+      }
     }
   }
-  return { norm, map }
+
+  const startIdx = hitIdx !== -1 ? hitIdx : fallbackIdx
+  const startOffset = hitIdx !== -1 ? hitOffset : fallbackOffset
+  if (startIdx === -1) return null
+
+  let domOffset = 0
+  let domTotalLen = 0
+  let probe = ''
+  let prevBlock: Node | null = null
+  let prevNode: Text | null = null
+
+  for (let i = 0; i < nodes.length; i++) {
+    const t = nodes[i]
+    const value = t.nodeValue ?? ''
+    domTotalLen += value.length
+    if (i < startIdx) {
+      domOffset += value.length
+      continue
+    }
+    if (i === startIdx) {
+      domOffset += Math.min(startOffset, value.length)
+      probe = value.slice(startOffset)
+      prevBlock = nearestBlock(t, root)
+      prevNode = t
+      continue
+    }
+    if (probe.length < PROBE_LEN) {
+      const block = nearestBlock(t, root)
+      const needsSpace =
+        block !== prevBlock ||
+        t.previousSibling?.nodeName === 'BR' ||
+        prevNode?.nextSibling?.nodeName === 'BR'
+      if (needsSpace && probe.length > 0 && !/\s$/.test(probe)) probe += ' '
+      probe += value
+      prevBlock = block
+      prevNode = t
+    }
+  }
+
+  return {
+    probe: probe.slice(0, PROBE_LEN),
+    domRatio: domTotalLen > 0 ? domOffset / domTotalLen : 0,
+  }
+}
+
+/** Extracts readable prose from `root` (block-spaced, skipping Mermaid SVGs) for the non-owner fallback. */
+function extractReadableDomText(root: HTMLElement): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let out = ''
+  let prevBlock: Node | null = null
+  let prevNode: Text | null = null
+  let n: Node | null
+  while ((n = walker.nextNode())) {
+    const t = n as Text
+    if (isSkippedTextNode(t, root)) continue
+    const value = t.nodeValue ?? ''
+    if (!value) continue
+    const block = nearestBlock(t, root)
+    if (prevBlock !== null) {
+      const needsBreak =
+        block !== prevBlock ||
+        t.previousSibling?.nodeName === 'BR' ||
+        prevNode?.nextSibling?.nodeName === 'BR'
+      if (needsBreak && out.length > 0 && !/\s$/.test(out)) out += ' '
+    }
+    out += value
+    prevBlock = block
+    prevNode = t
+  }
+  return out
 }
 
 /**
@@ -81,16 +285,14 @@ export function useSpeech({ nuggetId, contentRef, stickyRef, isOwner }: {
   }, [nuggetId])
 
   /**
-   * Character offset into the spoken text matching the first line of text
-   * actually visible below the sticky bar (which INCLUDES the expanded settings
-   * panel, so reading starts under the panel, not behind it).
+   * Character offset into the spoken text matching the first line of nugget
+   * text visibly below the sticky bar.
    *
-   * Located by sampling the text at that point and searching for it in the
-   * spoken text — not by proportional mapping, which drifted: the spoken text
-   * has Hebrew/Greek quotes stripped out, so DOM offsets and spoken offsets run
-   * at different rates and the start landed above the visible line in exactly
-   * the quote-heavy nuggets this app is full of. Falls back to proportional
-   * when the sample can't be matched (too short, or oddly split).
+   * Uses pure DOM Range geometry (`sampleFromFirstVisibleLine`) so it works
+   * reliably even while `NuggetSettingsSheet` (a full-viewport modal `<dialog>`)
+   * sits over the document, and maps the sampled text via `locateSpeechOffset`
+   * so Hebrew/Greek stripping, dropped `translit` spans, HTML tag spacing, and
+   * repeated phrases all resolve cleanly to the visible line.
    */
   const startOffsetFromScroll = useCallback((segments: SpeechSegment[]): number => {
     const root = contentRef.current
@@ -98,72 +300,11 @@ export function useSpeech({ nuggetId, contentRef, stickyRef, isOwner }: {
     const full = segments.map(s => s.text).join('')
     if (!full) return 0
 
-    const topY = (stickyRef.current?.getBoundingClientRect().bottom ?? 0) + 4
-    const rootRect = root.getBoundingClientRect()
-    if (rootRect.top >= topY) return 0 // reading area starts below — nothing scrolled past yet
+    const topY = Math.max(0, stickyRef.current?.getBoundingClientRect().bottom ?? 0)
+    const sample = sampleFromFirstVisibleLine(root, topY)
+    if (!sample) return 0
 
-    const doc = document as Document & {
-      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
-      caretRangeFromPoint?: (x: number, y: number) => Range | null
-    }
-    // Probe downward from the first uncovered line: the sticky bar and its
-    // expanded settings panel sit ON TOP of the text, so a point at their edge
-    // resolves to a node inside the panel, not the content. Step down until the
-    // caret actually lands in the reading text (a few lines is plenty).
-    const x = rootRect.left + Math.min(24, rootRect.width / 2)
-    let node: Node | null = null
-    let nodeOffset = 0
-    for (let y = topY; y < topY + 240 && !node; y += 8) {
-      let candidate: Node | null = null
-      let offset = 0
-      if (typeof doc.caretPositionFromPoint === 'function') {
-        const pos = doc.caretPositionFromPoint(x, y)
-        candidate = pos?.offsetNode ?? null
-        offset = pos?.offset ?? 0
-      } else if (typeof doc.caretRangeFromPoint === 'function') {
-        const range = doc.caretRangeFromPoint(x, y)
-        candidate = range?.startContainer ?? null
-        offset = range?.startOffset ?? 0
-      }
-      if (candidate && root.contains(candidate)) { node = candidate; nodeOffset = offset }
-    }
-    if (!node) return 0
-
-    // Walk to the caret's text node, tracking how far into the document it is
-    // (for the proportional fallback), then collect the sample from there on.
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    let domOffset = 0
-    let reached = false
-    let probe = ''
-    let n: Node | null
-    while ((n = walker.nextNode())) {
-      const value = n.textContent ?? ''
-      if (!reached) {
-        if (n === node) {
-          reached = true
-          domOffset += Math.min(nodeOffset, value.length)
-          probe += value.slice(nodeOffset)
-        } else {
-          domOffset += value.length
-        }
-      } else {
-        probe += value
-      }
-      if (reached && probe.length >= PROBE_LEN) break
-    }
-    if (!reached) return 0
-
-    // Match against the spoken text on equal terms: same Hebrew/Greek stripping,
-    // same whitespace squashing (the DOM collapses whitespace the source keeps).
-    const probeNorm = normalizeWithMap(stripOriginalLanguageQuotes(probe.slice(0, PROBE_LEN))).norm.trim()
-    if (probeNorm.length >= MIN_PROBE_LEN) {
-      const { norm: fullNorm, map } = normalizeWithMap(full)
-      const at = fullNorm.indexOf(probeNorm)
-      if (at !== -1) return map[at] ?? 0
-    }
-
-    const domTotalLen = root.textContent?.length || 1
-    return Math.round(Math.min(1, Math.max(0, domOffset / domTotalLen)) * full.length)
+    return locateSpeechOffset(full, sample.probe, sample.domRatio)
   }, [contentRef, stickyRef])
 
   const speak = useCallback((segments: SpeechSegment[], fromOffset = 0) => {
@@ -220,7 +361,8 @@ export function useSpeech({ nuggetId, contentRef, stickyRef, isOwner }: {
 
       // Non-owner fallback: no AI call, single German voice, Hebrew/Greek
       // still stripped (that part is free and deterministic).
-      const text = stripOriginalLanguageQuotes(contentRef.current?.textContent ?? '')
+      const rawText = contentRef.current ? extractReadableDomText(contentRef.current) : ''
+      const text = stripOriginalLanguageQuotes(rawText)
       const fallback: SpeechSegment[] = text.trim() ? [{ text, lang: 'de' }] : []
       segmentsRef.current = fallback
       speak(fallback, startOffsetFromScroll(fallback))
