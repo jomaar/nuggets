@@ -97,6 +97,8 @@ export interface ParsedBibleRef {
   chapter: number
   verse: number
   endVerse?: number
+  /** True when the input only specified a chapter (e.g. `Joh 3`) and defaulted to verse 1. */
+  chapterOnly?: boolean
   /** Stored `data-verse` attribute format: `"C.V"`. */
   verseMarker: string
   /** Clean display form, e.g. `"1. Thessalonicher 5,27"`. */
@@ -104,6 +106,8 @@ export interface ParsedBibleRef {
   /** Matched raw substring from input. */
   raw: string
 }
+
+export type BibleLangPreference = 'de' | 'el' | 'ask'
 
 export interface BibleRefSpan extends ParsedBibleRef {
   start: number
@@ -239,6 +243,160 @@ export function parseBibleReference(query: string): ParsedBibleRef | null {
   const first = hits[0]
   // Accept if the reference accounts for most of the query (e.g. "Röm 3,25" or "1 Thess 5,27")
   if (first.raw.length >= trimmed.length * 0.6) return first
+  return null
+}
+
+/**
+ * Standard USFM 3-letter book codes (used by YouVersion / bible.com, Logos,
+ * Accordance, and Bible APIs, e.g. `JHN.3.16` or `1CO.13.4`).
+ */
+const USFM_TO_BOOK_KEY: Record<string, string> = {
+  GEN: 'gen', EXO: 'ex', LEV: 'lev', NUM: 'num', DEU: 'dtn',
+  JOS: 'jos', JDG: 'ri', RUT: 'rut', '1SA': '1sam', '2SA': '2sam',
+  '1KI': '1koen', '2KI': '2koen', '1CH': '1chr', '2CH': '2chr',
+  EZR: 'esr', NEH: 'neh', EST: 'est', JOB: 'hiob', PSA: 'ps',
+  PRO: 'spr', ECC: 'pred', SNG: 'hld', ISA: 'jes', JER: 'jer',
+  LAM: 'klgl', EZK: 'ez', DAN: 'dan', HOS: 'hos', JOL: 'joel',
+  AMO: 'am', OBA: 'obd', JON: 'jona', MIC: 'mi', NAM: 'nah',
+  HAB: 'hab', ZEP: 'zef', HAG: 'hag', ZEC: 'sach', MAL: 'mal',
+  MAT: 'mt', MRK: 'mk', LUK: 'lk', JHN: 'joh', ACT: 'apg',
+  ROM: 'roem', '1CO': '1kor', '2CO': '2kor', GAL: 'gal', EPH: 'eph',
+  PHP: 'phil', COL: 'kol', '1TH': '1thess', '2TH': '2thess',
+  '1TI': '1tim', '2TI': '2tim', TIT: 'tit', PHM: 'phlm', HEB: 'hebr',
+  JAS: 'jak', '1PE': '1petr', '2PE': '2petr', '1JN': '1joh',
+  '2JN': '2joh', '3JN': '3joh', JUD: 'jud', REV: 'apk',
+}
+
+const BOOK_BY_KEY = new Map<string, BibleBookSpec>(BIBLE_BOOKS.map(b => [b.key, b]))
+
+// Explicit deep-link regexes (tolerant for Share Sheet text, BibleServer URLs
+// without whitespace like `Johannes3,16`, dot-separated `Joh 3.16`, and
+// chapter-only queries like `Joh 3`).
+const DEEP_LINK_REF_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])(${ALL_ALIASES_SORTED.join('|')})\\.?\\s*(\\d{1,3})\\s*[,:.]\\s*(\\d{1,3})(?:\\s*[–\\-]\\s*(\\d{1,3}))?`,
+  'giu',
+)
+const DEEP_LINK_CHAPTER_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])(${ALL_ALIASES_SORTED.join('|')})\\.?\\s+(\\d{1,3})(?!\\s*[,:.]\\s*\\d)`,
+  'giu',
+)
+const USFM_REF_RE = /\b([1-3]?[A-Z]{2,3})[.\s/](\d{1,3})(?:[.,:](\d{1,3})(?:[–-](\d{1,3}))?)?\b/g
+
+/** Normalize `?lang=` query parameter for `/bible` deep links. */
+export function parseBibleLangParam(raw?: string | null): BibleLangPreference {
+  const norm = (raw ?? '').trim().toLowerCase()
+  if (norm === 'el' || norm === 'gr' || norm === 'greek' || norm === 'griechisch' || norm === 'na28' || norm === 'na27' || norm === 'gnt') {
+    return 'el'
+  }
+  if (norm === 'ask' || norm === 'choose' || norm === 'pick' || norm === 'auswahl') {
+    return 'ask'
+  }
+  return 'de'
+}
+
+/** Parse a `?verse=3.16` / `3:16` / `3,16` query parameter into `{ chapter, verse }`. */
+export function parseVerseParam(raw?: string | null): { chapter: number; verse: number } | null {
+  if (!raw) return null
+  const m = raw.trim().match(/^(\d{1,3})\s*[.:,]\s*(\d{1,3})$/)
+  if (!m) return null
+  const chapter = Number(m[1])
+  const verse = Number(m[2])
+  if (chapter <= 0 || chapter > 150 || verse <= 0 || verse > 176) return null
+  return { chapter, verse }
+}
+
+/**
+ * Tolerant Bible reference parser for explicit deep links (`/bible?ref=…`)
+ * and Share Sheet inputs. Handles:
+ *  - Standard German/English/Greek refs (`Joh 3,16`, `JOH 3:16`, `1. Kor 13,4-7`)
+ *  - References embedded in arbitrary shared paragraphs or citations
+ *  - Compact / dot-separated forms (`Joh3,16`, `Joh 3.16`, `bibleserver.com/ELB/Johannes3,16`)
+ *  - USFM codes from YouVersion / Logos URLs (`bible.com/bible/57/JHN.3.16`)
+ *  - Chapter-only inputs (`Joh 3`, `Römer 8` → defaults to verse 1)
+ */
+export function parseBibleDeepLinkInput(rawInput: string): ParsedBibleRef | null {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return null
+
+  // Decode percent-encoded URLs safely (e.g. `Johannes3%2C16`)
+  let decoded = trimmed
+  try {
+    if (/%[0-9A-Fa-f]{2}/.test(trimmed)) decoded = decodeURIComponent(trimmed)
+  } catch { /* keep original on malformed % sequences */ }
+
+  // 1. Standard prose reference (strictest, handles German & English cleanly)
+  const standardHits = findBibleReferencesInText(decoded)
+  if (standardHits.length > 0) return standardHits[0]
+
+  // 2. USFM 3-letter code (e.g. `JHN.3.16` from YouVersion/Bible.com share URLs)
+  USFM_REF_RE.lastIndex = 0
+  let usfmMatch: RegExpExecArray | null
+  while ((usfmMatch = USFM_REF_RE.exec(decoded)) !== null) {
+    const bookKey = USFM_TO_BOOK_KEY[usfmMatch[1].toUpperCase()]
+    const book = bookKey ? BOOK_BY_KEY.get(bookKey) : undefined
+    if (!book) continue
+    const chapter = Number(usfmMatch[2])
+    const hasVerse = Boolean(usfmMatch[3])
+    const verse = hasVerse ? Number(usfmMatch[3]) : 1
+    const endVerse = usfmMatch[4] ? Number(usfmMatch[4]) : undefined
+    if (chapter <= 0 || chapter > 150 || verse <= 0 || verse > 176) continue
+    const rangeSuffix = endVerse && endVerse > verse ? `–${endVerse}` : ''
+    return {
+      bookKey: book.key,
+      bookName: book.name,
+      chapter,
+      verse,
+      endVerse,
+      chapterOnly: !hasVerse,
+      verseMarker: `${chapter}.${verse}`,
+      display: hasVerse ? `${book.name} ${chapter},${verse}${rangeSuffix}` : `${book.name} ${chapter}`,
+      raw: usfmMatch[0],
+    }
+  }
+
+  // 3. Compact or dot-separated forms (`Joh3,16`, `Joh 3.16`, BibleServer paths)
+  DEEP_LINK_REF_RE.lastIndex = 0
+  let deepMatch: RegExpExecArray | null
+  while ((deepMatch = DEEP_LINK_REF_RE.exec(decoded)) !== null) {
+    const book = ALIAS_TO_BOOK.get(normalizeBookToken(deepMatch[1]))
+    if (!book) continue
+    const chapter = Number(deepMatch[2])
+    const verse = Number(deepMatch[3])
+    const endVerse = deepMatch[4] ? Number(deepMatch[4]) : undefined
+    if (chapter <= 0 || chapter > 150 || verse <= 0 || verse > 176) continue
+    const rangeSuffix = endVerse && endVerse > verse ? `–${endVerse}` : ''
+    return {
+      bookKey: book.key,
+      bookName: book.name,
+      chapter,
+      verse,
+      endVerse,
+      verseMarker: `${chapter}.${verse}`,
+      display: `${book.name} ${chapter},${verse}${rangeSuffix}`,
+      raw: deepMatch[0],
+    }
+  }
+
+  // 4. Chapter-only reference (`Joh 3`, `Röm 8`, `Psalm 23`)
+  DEEP_LINK_CHAPTER_RE.lastIndex = 0
+  let chapMatch: RegExpExecArray | null
+  while ((chapMatch = DEEP_LINK_CHAPTER_RE.exec(decoded)) !== null) {
+    const book = ALIAS_TO_BOOK.get(normalizeBookToken(chapMatch[1]))
+    if (!book) continue
+    const chapter = Number(chapMatch[2])
+    if (chapter <= 0 || chapter > 150) continue
+    return {
+      bookKey: book.key,
+      bookName: book.name,
+      chapter,
+      verse: 1,
+      chapterOnly: true,
+      verseMarker: `${chapter}.1`,
+      display: `${book.name} ${chapter}`,
+      raw: chapMatch[0],
+    }
+  }
+
   return null
 }
 

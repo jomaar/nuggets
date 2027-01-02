@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
-  Compass, X, Sparkles, ArrowRight, Crosshair, Layers, Route, CheckCircle2, AlertCircle, Search, Palette,
+  Compass, X, Sparkles, ArrowRight, Crosshair, Layers, Route, CheckCircle2, AlertCircle, Search, Palette, Copy, Check,
 } from 'lucide-react'
 import {
   ROUTE_GUIDES, CYCLE_STAGES, PLAYBOOKS, MARK_DECISION_GUIDE, resolveCompassRoute,
@@ -27,9 +27,9 @@ const DIMENSION_CUES: Record<string, string> = {
 }
 
 /** Open the contextual Knowledge Compass from anywhere in the app. */
-export function openKnowledgeCompass(tab?: CompassTab): void {
+export function openKnowledgeCompass(tab?: CompassTab, playbookId?: string): void {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { tab } }))
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { tab, playbookId } }))
 }
 
 interface LiveNuggetSnapshot {
@@ -212,6 +212,7 @@ export default function KnowledgeCompass() {
   const [tab, setTab] = useState<CompassTab>('context')
   const [activeStageId, setActiveStageId] = useState<CycleStage['id']>('structure')
   const [activePlaybookId, setActivePlaybookId] = useState<string>('old-nuggets')
+  const [copiedTemplateKey, setCopiedTemplateKey] = useState<string | null>(null)
   const [activeMarkColor, setActiveMarkColor] = useState<MarkDecisionGuideItem['color']>('yellow')
   const [snapshot, setSnapshot] = useState<LiveNuggetSnapshot | null>(null)
   const [spotlightToast, setSpotlightToast] = useState<string | null>(null)
@@ -225,14 +226,15 @@ export default function KnowledgeCompass() {
   const activeMarkGuide =
     MARK_DECISION_GUIDE.find(m => m.color === activeMarkColor) ?? MARK_DECISION_GUIDE[0]
 
-  const openModal = useCallback((preferredTab?: CompassTab) => {
+  const openModal = useCallback((preferredTab?: CompassTab, preferredPlaybookId?: string) => {
     setSnapshot(pathname?.startsWith('/nugget/') ? readLiveNuggetSnapshot() : null)
     if (preferredTab) setTab(preferredTab)
     else setTab('context')
+    if (preferredPlaybookId) setActivePlaybookId(preferredPlaybookId)
     // Pre-select the matching cycle stage for the current route
     if (pathname?.startsWith('/add') || pathname?.startsWith('/tools')) setActiveStageId('capture')
     else if (pathname?.startsWith('/edit/')) setActiveStageId('structure')
-    else if (pathname?.startsWith('/nugget/') || pathname?.startsWith('/denkspuren')) setActiveStageId('study')
+    else if (pathname?.startsWith('/nugget/') || pathname?.startsWith('/denkspuren') || pathname?.startsWith('/bible')) setActiveStageId('study')
     else if (pathname?.startsWith('/graph') || pathname?.startsWith('/concepts')) setActiveStageId('connect')
     else if (pathname?.startsWith('/brain')) setActiveStageId('think')
     setOpen(true)
@@ -256,8 +258,8 @@ export default function KnowledgeCompass() {
   // Global custom event + `?` keyboard shortcut (only when not typing)
   useEffect(() => {
     const onCustomOpen = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ tab?: CompassTab }>).detail
-      openModal(detail?.tab)
+      const detail = (ev as CustomEvent<{ tab?: CompassTab; playbookId?: string }>).detail
+      openModal(detail?.tab, detail?.playbookId)
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return
@@ -944,6 +946,88 @@ export default function KnowledgeCompass() {
                       </div>
                     ))}
                   </div>
+
+                  {activePlaybook.optionalSection && (
+                    <details
+                      className="rounded-xl p-3"
+                      style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+                    >
+                      <summary
+                        className="text-xs font-semibold cursor-pointer select-none"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        {activePlaybook.optionalSection.title}
+                      </summary>
+                      <div className="mt-2.5 flex flex-col gap-2.5">
+                        <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                          {activePlaybook.optionalSection.intro}
+                        </p>
+                        <ol className="flex flex-col gap-1.5 list-decimal pl-4">
+                          {activePlaybook.optionalSection.steps.map((step, i) => (
+                            <li key={i} className="text-xs leading-relaxed" style={{ color: 'var(--ink)' }}>
+                              {step}
+                            </li>
+                          ))}
+                        </ol>
+                        {activePlaybook.optionalSection.copyTemplates && (
+                          <div className="flex flex-col gap-1.5 pt-1">
+                            <span
+                              className="text-[10px] font-semibold uppercase tracking-wider"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              URL-Vorlagen kopieren
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {activePlaybook.optionalSection.copyTemplates.map(tpl => {
+                                const key = `${activePlaybook.id}:${tpl.path}`
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(`${window.location.origin}${tpl.path}`)
+                                        setCopiedTemplateKey(key)
+                                        window.setTimeout(
+                                          () => setCopiedTemplateKey(prev => (prev === key ? null : prev)),
+                                          1800,
+                                        )
+                                      } catch { /* ignore clipboard failure */ }
+                                    }}
+                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left"
+                                    style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="block text-[11px] font-semibold" style={{ color: 'var(--ink)' }}>
+                                        {tpl.label}
+                                      </span>
+                                      <code className="block text-[10px] truncate" style={{ color: 'var(--muted)' }}>
+                                        {tpl.path}
+                                      </code>
+                                    </div>
+                                    <span
+                                      className="flex-shrink-0"
+                                      style={{ color: copiedTemplateKey === key ? 'var(--accent)' : 'var(--muted)' }}
+                                    >
+                                      {copiedTemplateKey === key ? <Check size={12} /> : <Copy size={12} />}
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+                        {activePlaybook.optionalSection.note && (
+                          <p
+                            className="text-[11px] leading-relaxed pt-1.5"
+                            style={{ color: 'var(--muted)', borderTop: '1px solid var(--border)' }}
+                          >
+                            {activePlaybook.optionalSection.note}
+                          </p>
+                        )}
+                      </div>
+                    </details>
+                  )}
                 </div>
 
                 {/* 6-Colour Semantic Dimension Strip */}

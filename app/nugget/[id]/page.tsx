@@ -45,6 +45,7 @@ import { openQuickSearch } from '@/components/QuickSearchModal'
 import { parseDossierMeta } from '@/lib/dossierMeta'
 import { extractGlossaryFromElement, findGlossaryMatches, mergeGlobalGlossaryEntries, type GlossaryEntry, type GlossaryMatch } from '@/lib/glossary'
 import { findBibleRefMatches, findFirstConceptMatches, type BibleRefMatch, type ConceptLinkMatch } from '@/lib/inlineOverlays'
+import { parseVerseParam } from '@/lib/bibleRefs'
 import type { ReadingOverlaysPayload } from '@/lib/globalOverlays'
 import { Info, Highlighter, Search, ChevronUp, ChevronDown, X, Bookmark, Check, Pencil, ArrowLeft, MessageSquareText, Settings, Type, ListTree, BookOpen, Languages } from 'lucide-react'
 
@@ -1531,7 +1532,8 @@ export default function NuggetDetailPage() {
    */
   useEffect(() => {
     if (!nugget || restoredScrollFor.current === nugget.id) return
-    if (new URLSearchParams(window.location.search).get('bm')) return
+    const urlParams = new URLSearchParams(window.location.search)
+    if (urlParams.get('bm') || urlParams.get('verse')) return
     if (sessionStorage.getItem(BOOKMARK_JUMP_KEY)) return
 
     const editReturnRaw = sessionStorage.getItem(`nugget-read-pos-${nugget.id}`)
@@ -2013,8 +2015,34 @@ export default function NuggetDetailPage() {
     return () => cancelAnimationFrame(raf)
   }, [nugget])
 
-  // Guards the one-shot bookmark jump handed over on first load.
-  const didJumpToBookmark = useRef(false)
+  // Guards the one-shot bookmark/verse jump handed over on first load.
+  const didJumpToBookmark = useRef<string | null>(null)
+
+  /**
+   * Resolve a Bible verse marker (`<sup data-verse="C.V">`) against the
+   * rendered content and scroll to it, retrying across animation frames until
+   * Tiptap has mounted the DOM. Powers `/nugget/<id>?verse=3.16` deep links.
+   */
+  const jumpToBibleVerseDeferred = useCallback((chapter: number, verse: number) => {
+    let attempts = 0
+    let raf = 0
+    const tryJump = () => {
+      const root = contentRef.current
+      if (root) {
+        const hasVerse =
+          bibleVerseAnchorsRef.current.some(e => e.chapter === chapter && e.verse === verse) ||
+          findVerseRanges(root, `${chapter}.${verse}`).length > 0
+        if (hasVerse) {
+          jumpToBibleVerse(chapter, verse)
+          return
+        }
+      }
+      if (attempts++ >= 60) return
+      raf = requestAnimationFrame(tryJump)
+    }
+    raf = requestAnimationFrame(tryJump)
+    return () => cancelAnimationFrame(raf)
+  }, [jumpToBibleVerse])
 
   /**
    * Resolve a text-quote anchor against the rendered content and scroll to it,
@@ -2043,17 +2071,26 @@ export default function NuggetDetailPage() {
   }, [])
 
   /**
-   * On first load, jump to a target spot if one was handed over. Two sources:
-   * a `?bm=` deep-link token in the URL (a cross-nugget link that was clicked or
-   * shared) or an anchor stashed in sessionStorage by the bookmark list. The URL
-   * token wins when both are present.
+   * On first load, jump to a target spot if one was handed over. Three sources:
+   * a `?verse=C.V` Bible deep-link, a `?bm=` text-quote token in the URL, or an
+   * anchor stashed in sessionStorage by the bookmark list. URL params win.
    */
   useEffect(() => {
-    if (!nugget || didJumpToBookmark.current) return
+    if (!nugget) return
+    const jumpKey = `${id}|${window.location.search}`
+    if (didJumpToBookmark.current === jumpKey) return
+
+    const urlParams = new URLSearchParams(window.location.search)
+    const verseTarget = parseVerseParam(urlParams.get('verse'))
+    if (verseTarget) {
+      didJumpToBookmark.current = jumpKey
+      sessionStorage.removeItem(BOOKMARK_JUMP_KEY)
+      return jumpToBibleVerseDeferred(verseTarget.chapter, verseTarget.verse)
+    }
 
     let target: { quote: string; prefix: string; suffix: string } | null = null
 
-    const token = new URLSearchParams(window.location.search).get('bm')
+    const token = urlParams.get('bm')
     if (token) target = decodeAnchorToken(token)
 
     if (!target) {
@@ -2069,19 +2106,17 @@ export default function NuggetDetailPage() {
     }
     if (!target) return
 
-    didJumpToBookmark.current = true
+    didJumpToBookmark.current = jumpKey
     sessionStorage.removeItem(BOOKMARK_JUMP_KEY)
     return jumpToAnchor(target)
-  }, [nugget, id, jumpToAnchor])
+  }, [nugget, id, jumpToAnchor, jumpToBibleVerseDeferred])
 
   /**
-   * Follow a same-origin `/nugget/<id>?bm=…` deep-link in app: a link to
-   * another nugget navigates (the target view resolves `?bm=`), a link within
-   * THIS nugget jumps directly — no remount would re-run the load-jump effect.
+   * Follow a same-origin `/nugget/<id>?bm=…` or `?verse=…` deep-link in app:
+   * a link to another nugget navigates, while a link within THIS nugget jumps
+   * directly — no remount would re-run the load-jump effect.
    * Returns true when the link was handled (caller must preventDefault);
    * external / non-nugget links return false and stay with the browser.
-   * Shared by the reading-content click handler and the comment sheet's
-   * rendered Markdown bodies.
    */
   const followNuggetLink = useCallback((href: string): boolean => {
     let url: URL
@@ -2093,6 +2128,11 @@ export default function NuggetDetailPage() {
 
     const targetId = match[1]
     if (targetId === id) {
+      const verseTarget = parseVerseParam(url.searchParams.get('verse'))
+      if (verseTarget) {
+        jumpToBibleVerseDeferred(verseTarget.chapter, verseTarget.verse)
+        return true
+      }
       const token = url.searchParams.get('bm')
       const target = token ? decodeAnchorToken(token) : null
       if (target) jumpToAnchor(target)
@@ -2100,7 +2140,7 @@ export default function NuggetDetailPage() {
     }
     router.push(url.pathname + url.search)
     return true
-  }, [id, jumpToAnchor, router])
+  }, [id, jumpToAnchor, jumpToBibleVerseDeferred, router])
 
   /**
    * Intercept clicks on cross-nugget deep-links inside the reading content.

@@ -78,12 +78,15 @@ export default function AllPage() {
   const [stats, setStats]               = useState<Stats | null>(null)
 
   // Restore the last used domain filter (shared with app/add's domain default,
-  // see lib/lastDomain.ts) so a user working in one domain for a while doesn't
-  // have to re-select it after every restart. '' means "Alle".
+  // see lib/lastDomain.ts) and pick up any `?q=` / `?search=` URL parameter so
+  // external search links pre-fill the list filter seamlessly. '' means "Alle".
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       const saved = getLastDomainSlug()
       if (saved) setActiveDomain(saved)
+      const urlParams = new URLSearchParams(window.location.search)
+      const initialQ = (urlParams.get('q') || urlParams.get('search') || '').trim()
+      if (initialQ) setSearch(initialQ)
     })
     return () => cancelAnimationFrame(raf)
   }, [])

@@ -19,6 +19,8 @@ export type CompassRouteKey =
   | 'home'
   | 'tools'
   | 'admin'
+  | 'bible'
+  | 'search'
 
 export interface CompassActionCard {
   id: string
@@ -60,12 +62,21 @@ export interface CycleStage {
   tryAction?: 'quick-search'
 }
 
+export interface PlaybookOptionalSection {
+  title: string
+  intro: string
+  steps: string[]
+  note?: string
+  copyTemplates?: { label: string; path: string }[]
+}
+
 export interface PlaybookWorkflow {
   id: string
   badge: string
   title: string
   goal: string
   steps: { label: string; detail: string; href?: string; trigger?: 'quick-search' }[]
+  optionalSection?: PlaybookOptionalSection
 }
 
 /** Map any Next.js pathname to its contextual guide key. */
@@ -80,6 +91,8 @@ export function resolveCompassRoute(pathname: string): CompassRouteKey {
   if (pathname.startsWith('/all')) return 'all'
   if (pathname.startsWith('/tools')) return 'tools'
   if (pathname.startsWith('/admin')) return 'admin'
+  if (pathname.startsWith('/bible')) return 'bible'
+  if (pathname.startsWith('/search')) return 'search'
   return 'home'
 }
 
@@ -401,6 +414,54 @@ export const ROUTE_GUIDES: Record<CompassRouteKey, CompassRouteGuide> = {
       },
     ],
   },
+
+  bible: {
+    key: 'bible',
+    label: 'Bibel-Direktsprung',
+    headline: 'Per Link oder Share Sheet direkt zum Vers',
+    tagline: 'Versteht deutsche/englische Kürzel, Komma & Doppelpunkt, DE/NA28-Wahl und Bibel-App-Links.',
+    cards: [
+      {
+        id: 'bible-url-syntax',
+        badge: 'URL-Parameter',
+        title: 'DE (Standard), NA28 (&lang=el) oder Auswahl (&lang=ask)',
+        summary: 'Mit /bible?ref=Joh+3,16 landest du direkt bei Vers 3,16 im deutschen Text (Fallback NA28). Hänge &lang=el für Griechisch (NA28) oder &lang=ask für die Vergleichs-Auswahl an.',
+        how: 'Vorlage auf der Seite kopieren oder im Reiter „Workflows → Deep-Links“ nachschlagen.',
+      },
+      {
+        id: 'bible-fallback',
+        badge: 'Fallback & Suche',
+        title: 'Fehlendes Buch? Studien-Nuggets & Wissenssuche bleiben erreichbar',
+        summary: 'Ist ein Bibelbuch noch nicht importiert, zeigt die Fallback-Seite passende Studien-Nuggets — und über /search?q=… kannst du beliebigen Text direkt in deinem gesamten Bestand suchen.',
+        how: 'Im Reiter „Workflows → Deep-Links“ findest du alle Vorlagen inkl. Apple-Kurzbefehl.',
+        action: { label: 'Wissenssuche (/search)', href: '/search' },
+      },
+    ],
+  },
+
+  search: {
+    key: 'search',
+    label: 'Wissenssuche (/search)',
+    headline: 'Beliebigen Text per URL oder Share Sheet durchsuchen',
+    tagline: 'Startet direkt die hybride Suche über Semantik, Konzepte, Kommentare, Markierungen, Bibelstellen & Volltext.',
+    cards: [
+      {
+        id: 'search-url',
+        badge: 'Share-Sheet-Suche',
+        title: 'Funktioniert für einzelne Begriffe UND ganze Sätze',
+        summary: 'Mit /search?q=<Text> sucht Nuggets sofort semantisch und im Volltext — auch wenn du aus einer anderen App einen ganzen Absatz oder ein Zitat teilst.',
+        how: 'Optional mit &filter=bible|concept|comment|mark|text eingrenzen.',
+      },
+      {
+        id: 'search-bible-bridge',
+        badge: 'Bibel-Brücke',
+        title: 'Erkannte Bibelstellen direkt in DE oder NA28 öffnen',
+        summary: 'Enthält der Suchtext eine Bibelstelle, bietet /search oben zusätzlich den 1-Klick-Sprung in die deutsche Ausgabe oder NA28 an.',
+        how: 'Alle Shortcut-Vorlagen stehen im Reiter „Workflows → Deep-Links“.',
+        action: { label: 'Bibel-Direktsprung', href: '/bible' },
+      },
+    ],
+  },
 }
 
 export const CYCLE_STAGES: CycleStage[] = [
@@ -587,6 +648,46 @@ export const PLAYBOOKS: PlaybookWorkflow[] = [
         detail: 'Stelle im Bibelbuch markieren → unten im Menü „✨ Markier-Coach“ antippen → Begründung lesen, lernen und Vorschlag mit 1 Klick übernehmen.',
       },
     ],
+  },
+  {
+    id: 'bible-deeplink',
+    badge: 'Deep-Links',
+    title: 'Bibelstellen & beliebige Texte per URL oder Share Sheet öffnen',
+    goal: 'Von überall (iPhone, iPad, Mac, Notizen, Bibel-Apps) direkt an den exakten Vers springen oder den gesamten Bestand durchsuchen.',
+    steps: [
+      {
+        label: '1. Bibelstelle aufschlagen (DE, NA28 oder Auswahl)',
+        detail: '/bible?ref=Joh+3,16 (Standard = Deutsch, Fallback NA28) · &lang=el springt direkt in NA28 (Griechisch) · &lang=ask öffnet die DE/NA28-Auswahl mit Versvorschau. Versteht Komma/Doppelpunkt, Kapitel-only (Joh 3), BibleServer-/YouVersion-Links und ganze Absätze.',
+        href: '/bible',
+      },
+      {
+        label: '2. Beliebigen Text in Nuggets suchen',
+        detail: '/search?q=Rechtfertigung startet sofort die hybride Wissenssuche (Semantik, Konzepte, Kommentare, Markierungen, Bibelstellen & Volltext) — funktioniert sowohl für einzelne Wörter als auch für ganze kopierte Sätze.',
+        href: '/search',
+      },
+      {
+        label: '3. Direkt in der Gesamtliste filtern',
+        detail: 'Mit /all?q=Begriff öffnest du alternativ direkt die Nugget-Liste mit vorausgefülltem Filter; fehlende Bibelbücher auf /bible leiten per Klick ebenfalls in die Wissenssuche weiter.',
+        href: '/all',
+      },
+    ],
+    optionalSection: {
+      title: 'Optional: Apple-Kurzbefehle fürs Share Sheet (iPhone, iPad & Mac)',
+      intro: 'Da iOS Web-Apps kein eigenes nuggets://-Schema erlaubt, erledigen kleine 3-Aktionen-Kurzbefehle den Share-Sheet-Sprung (synchronisieren automatisch über iCloud — z. B. einen für Bibelstellen und einen für „In Nuggets suchen“):',
+      steps: [
+        'App „Kurzbefehle“ öffnen → „+“ für neuen Kurzbefehl (z. B. „In Nuggets suchen“ oder „Bibelstelle in Nuggets“).',
+        'Auf ⓘ (Details) tippen → „Im Share-Sheet anzeigen“ aktivieren (Eingabe: Text und URLs; auf dem Mac zusätzlich „Schnellaktionen“).',
+        'Aktion „URL-kodieren“ hinzufügen → Eingabe: „Kurzbefehleingabe“.',
+        'Aktion „URL öffnen“ hinzufügen → gewünschte Vorlage unten kopieren, einfügen und direkt dahinter die Variable „URL-kodierter Text“ anhängen.',
+      ],
+      note: 'Hinweis: Auf iPhone/iPad öffnet der Link in Safari (nicht im Home-Screen-Fenster). Lesen & Suchen funktionieren sofort ohne Login; für Markierungen reicht ein einmaliger Login in Safari.',
+      copyTemplates: [
+        { label: 'Suche (beliebiger Text)', path: '/search?q=' },
+        { label: 'Bibel (Standard DE)', path: '/bible?ref=' },
+        { label: 'Bibel (NA28)', path: '/bible?lang=el&ref=' },
+        { label: 'Bibel (DE / NA28 wählen)', path: '/bible?lang=ask&ref=' },
+      ],
+    },
   },
 ]
 
